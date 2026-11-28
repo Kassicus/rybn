@@ -22,7 +22,7 @@ export const SAM = "user_2abcDEF";
 export const IDS: Record<
   | "rivera" | "bookClub" | "xmas" | "xmasKey" | "momBirthday" | "dutchOven" | "scarf" | "kindle" | "gloves"
   | "catan" | "recipientMom" | "recipientAlex" | "recipientJoe" | "giftScarf" | "giftPhotoBook" | "giftCatan"
-  | "giftHat" | "giftGloves",
+  | "giftHat" | "giftGloves" | "dadBirthday",
   string
 > = {
   rivera: "7d1e5b3c-9a2f-4c6d-8e0b-1f2a3b4c5d6e",
@@ -30,6 +30,8 @@ export const IDS: Record<
   xmas: "9c4b2e1a-7d3f-4e5a-8b6c-1d2e3f4a5b6c",
   xmasKey: "group_date:9c4b2e1a-7d3f-4e5a-8b6c-1d2e3f4a5b6c",
   momBirthday: "4e2a9c7b-5d1f-4a3e-9b8c-6f7a8b9c0d1e",
+  // A date Dad added to Rivera Family for himself alone: a group's date for chosen people, not a profile birthday.
+  dadBirthday: "5f3b0d8c-6e2a-4b4f-8c9d-7a8b9c0d1e2f",
   dutchOven: "d0a1b2c3-0001-4a00-8000-000000000001",
   scarf: "d0a1b2c3-0002-4a00-8000-000000000002",
   kindle: "d0a1b2c3-0003-4a00-8000-000000000003",
@@ -72,22 +74,28 @@ export function world() {
   const upcoming: UpcomingOccasion[] = [
     { occasionId: null, kind: "birthday", name: null, occasionDate: "2026-11-30", celebrantId: people.sam.id,
       celebrantUsername: "sam", celebrantDisplayName: "Sam Rivera", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: IDS.xmas, kind: "group_date", name: "Christmas 2026", occasionDate: "2026-12-25", celebrantId: null,
       celebrantUsername: null, celebrantDisplayName: null, groupId: IDS.rivera, groupName: "Rivera Family",
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: IDS.momBirthday, kind: "birthday", name: null, occasionDate: "2027-01-14", celebrantId: people.mom.id,
       celebrantUsername: "maria", celebrantDisplayName: "Mom", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: null, kind: "birthday", name: null, occasionDate: "2027-02-03", celebrantId: people.priya.id,
       celebrantUsername: "priya", celebrantDisplayName: "Priya Shah", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
+    { occasionId: IDS.dadBirthday, kind: "group_date", name: "Dad's Birthday", occasionDate: "2027-02-20", celebrantId: null,
+      celebrantUsername: null, celebrantDisplayName: null, groupId: IDS.rivera, groupName: "Rivera Family",
+      partnerId: null, partnerUsername: null, partnerDisplayName: null,
+      forPeople: [{ id: people.dad.id, username: "luis", displayName: "Dad" }] },
   ];
   const occasionRows: OccasionRow[] = [
     { id: IDS.xmas, kind: "group_date", name: "Christmas 2026", occasion_date: "2026-12-25", celebrant_id: null,
       partner_id: null, group_id: IDS.rivera, groups: { name: "Rivera Family" } },
     { id: IDS.momBirthday, kind: "birthday", name: null, occasion_date: "2027-01-14", celebrant_id: people.mom.id,
       partner_id: null, group_id: null, groups: null },
+    { id: IDS.dadBirthday, kind: "group_date", name: "Dad's Birthday", occasion_date: "2027-02-20", celebrant_id: null,
+      partner_id: null, group_id: IDS.rivera, groups: { name: "Rivera Family" } },
   ];
 
   const momItem = (

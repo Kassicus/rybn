@@ -1,5 +1,12 @@
 export type OccasionKind = "birthday" | "anniversary" | "group_date";
 
+/** One of the people a group date is for, with the names their profile gives (null when it did not come back). */
+export interface OccasionPerson {
+  id: string;
+  username: string | null;
+  displayName: string | null;
+}
+
 export interface UpcomingOccasion {
   /** Null until phase 2 materializes a row for a derived occasion. */
   occasionId: string | null;
@@ -31,6 +38,14 @@ export interface UpcomingOccasion {
   partnerId: string | null;
   partnerUsername: string | null;
   partnerDisplayName: string | null;
+  /**
+   * null: for everyone; always null for a birthday or anniversary. A list: the chosen people still in the group, by
+   * name then id; empty when every one has gone. lib/occasions/audience.ts answers every question about it.
+   *
+   * Required, for the same reason as the partner fields: null means "for everyone", so every constructor of this type
+   * must say so on purpose.
+   */
+  forPeople: OccasionPerson[] | null;
 }
 
 const KIND_NOUN: Record<Exclude<OccasionKind, "group_date">, string> = {

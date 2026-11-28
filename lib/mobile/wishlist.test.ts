@@ -160,7 +160,7 @@ describe("planTags", () => {
     const groupDate = (i: number): UpcomingOccasion => ({ occasionId: `66666666-0000-4000-8000-${String(i).padStart(12, "0")}`,
       kind: "group_date", name: `Date ${i}`, occasionDate: "2026-12-01", celebrantId: null, celebrantUsername: null,
       celebrantDisplayName: null, groupId: IDS.rivera, groupName: "Rivera Family", partnerId: null, partnerUsername: null,
-      partnerDisplayName: null });
+      partnerDisplayName: null, forPeople: null });
     const many = Array.from({ length: 26 }, (_, i) => groupDate(i));
     const has = (n: number) => many.slice(0, n).map((o) => ({ occasionId: o.occasionId!, occasion: wishlistOccasion(o, SAM) }));
     it("allows 20 dates new to the item", () => {
@@ -175,6 +175,31 @@ describe("planTags", () => {
         remove: [] });
     });
   });
+});
+
+// Design §7.4: a date for other people is not offered, and a tag already on an item stays until its owner takes it off.
+describe("a tag for a date that is no longer offered", () => {
+  const t = tagging();
+  const choices = tagChoices(t.upcoming, SAM);
+  const tagged = { [TAG_IDS.socks]: [IDS.dadBirthday] };   // Dad's Birthday, a date for Dad
+  const dadKey = `group_date:${IDS.dadBirthday}`;
+  const current = itemTags(tagged, choices, t.occasionRows.filter((r) => rowsToRead(tagged, choices).includes(r.id)),
+    new Map(), SAM).get(TAG_IDS.socks)!;
+  const xmas = choices.find((o) => occasionKey(o) === KEYS.xmas)!;
+  const planned = (plan: object) => ({ ok: true, plan });
+
+  it("is named Dad's Birthday, read from its row", () => {
+    expect(choices.map((o) => o.occasionId)).not.toContain(IDS.dadBirthday);
+    expect(rowsToRead(tagged, choices)).toEqual([IDS.dadBirthday]);
+    expect(current).toEqual([{ occasionId: IDS.dadBirthday, occasion: { key: dadKey, kind: "group_date",
+      title: "Dad's Birthday", date: "2027-02-20", group: { id: IDS.rivera, name: "Rivera Family" } } }]);
+  });
+  it("is kept when its key is sent back with a new one, and the new one is added", () =>
+    expect(planTags([dadKey, KEYS.xmas], current, choices)).toEqual(
+      planned({ add: [{ occasion: xmas, target: { via: "group", occasionId: IDS.xmas } }], remove: [] })));
+  it("is removed when its key is left out", () =>
+    expect(planTags([KEYS.xmas], current, choices)).toEqual(
+      planned({ add: [{ occasion: xmas, target: { via: "group", occasionId: IDS.xmas } }], remove: current })));
 });
 
 describe("utcSeconds", () => {
@@ -367,7 +392,8 @@ describe("wishlistOccasion", () => {
   const w = world();
   const anniversary = (celebrant: string, partner: string | null): UpcomingOccasion => ({ occasionId: null, kind: "anniversary",
     name: null, occasionDate: "2027-03-08", celebrantId: celebrant, celebrantUsername: null, celebrantDisplayName: "Alex Rivera",
-    groupId: null, groupName: null, partnerId: partner, partnerUsername: null, partnerDisplayName: partner === null ? null : "Sam Rivera" });
+    groupId: null, groupName: null, partnerId: partner, partnerUsername: null, partnerDisplayName: partner === null ? null : "Sam Rivera",
+    forPeople: null });
   it("titles the caller's own birthday 'Your birthday'", () =>
     expect(wishlistOccasion(w.upcoming[0], SAM)).toEqual(
       { key: KEYS.samBirthday, kind: "birthday", title: "Your birthday", date: "2026-11-30", group: null }));

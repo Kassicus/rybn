@@ -172,7 +172,7 @@ describe("a group date at the door", () => {
   const rivera = { id: IDS.rivera, name: "Rivera Family" };
 
   it("reads a date's body, and builds the date fixture's occasion", () => {
-    expect(parseGroupDateBody(fixture("group-date-request"))).toEqual({ ok: true, name: "Gran's 80th", date: "2027-03-14" });
+    expect(parseGroupDateBody(fixture("group-date-request"))).toEqual({ ok: true, name: "Gran's 80th", date: "2027-03-14", forIds: undefined });
     expect({ occasion: groupDateOccasion(GRAN_80TH, "Gran's 80th", "2027-03-14", rivera) }).toEqual(fixture("group-date"));
   });
 
@@ -205,6 +205,59 @@ describe("a group date at the door", () => {
   });
 });
 
+describe("who a group date is for, at the door", () => {
+  const body = { name: "Dad's Birthday", date: "2027-02-20" };
+  const read = (extra: Record<string, unknown>) => parseGroupDateBody({ ...body, ...extra });
+  const refused = (message: string) => ({ ok: false, message });
+  const MEMBERS = Array.from({ length: 501 }, (_, i) => `user_${i}`);
+
+  it("reads a body with no `for` key as left out: forIds is undefined, never null", () => {
+    const parsed = parseGroupDateBody(body);
+    expect(parsed).toStrictEqual({ ok: true, name: "Dad's Birthday", date: "2027-02-20", forIds: undefined });
+    expect(parsed.ok && parsed.forIds).toBeUndefined();
+    expect(parseGroupDateBody(fixture("group-date-request"))).toStrictEqual(
+      { ok: true, name: "Gran's 80th", date: "2027-03-14", forIds: undefined });
+  });
+
+  it("reads `for: null` as null: a key that is present is not left out", () => {
+    expect(read({ for: null })).toStrictEqual({ ok: true, name: "Dad's Birthday", date: "2027-02-20", forIds: null });
+  });
+
+  it("reads a list of ids, and the new request fixture", () => {
+    expect(read({ for: ["user_2dadABC"] })).toStrictEqual(
+      { ok: true, name: "Dad's Birthday", date: "2027-02-20", forIds: ["user_2dadABC"] });
+    expect(parseGroupDateBody(fixture("group-date-for-request"))).toStrictEqual(
+      { ok: true, name: "Dad's Birthday", date: "2027-02-20", forIds: ["user_2dadABC"] });
+  });
+
+  it("counts a repeated id once, in the place of its first appearance, and keeps the sender's own id", () => {
+    expect(read({ for: ["user_2momABC", "user_2abcDEF", "user_2momABC", "user_2abcDEF"] }))
+      .toMatchObject({ ok: true, forIds: ["user_2momABC", "user_2abcDEF"] });
+  });
+
+  it("takes exactly 500 ids, and 500 sent with repeats that leave fewer", () => {
+    expect(read({ for: MEMBERS.slice(0, 500) })).toMatchObject({ ok: true, forIds: MEMBERS.slice(0, 500) });
+    expect(read({ for: Array.from({ length: 500 }, () => "user_1") })).toMatchObject({ ok: true, forIds: ["user_1"] });
+  });
+
+  it("refuses more than 500 as sent, before repeats are dropped, with the not-in-group sentence", () => {
+    expect(read({ for: MEMBERS })).toEqual(refused("Choose people who are in this group."));
+    expect(read({ for: Array.from({ length: 501 }, () => "user_1") })).toEqual(refused("Choose people who are in this group."));
+  });
+
+  it.each([
+    [[]], [7], [0], [true], ["user_2dadABC"], [{}], [{ 0: "user_2dadABC" }],
+    [["user_2dadABC", 7]], [[null]], [[""]], [[["user_2dadABC"]]], [[{ id: "user_2dadABC" }]],
+  ])("refuses `for: %j` with the choose-who sentence", (value) => {
+    expect(read({ for: value })).toEqual(refused("Choose who it's for."));
+  });
+
+  it("still refuses a bad name or date first, whatever `for` holds", () => {
+    expect(parseGroupDateBody({ name: 7, date: "2027-02-20", for: [] })).toEqual(refused("Give this occasion a name"));
+    expect(parseGroupDateBody({ date: "2027-02-20", for: null })).toEqual(refused("Give this occasion a name"));
+  });
+});
+
 describe("the sentences the group date routes match", () => {
   it("are each one the date actions answer from a shared module", () => {
     const exported: string[] = [
@@ -216,7 +269,8 @@ describe("the sentences the group date routes match", () => {
   });
 
   it("are the ones each route passes on", () => {
-    const refusals = ["Give this occasion a name", "Keep the name to 200 characters or fewer.", "Please enter a valid date (YYYY-MM-DD)"];
+    const refusals = ["Give this occasion a name", "Keep the name to 200 characters or fewer.", "Please enter a valid date (YYYY-MM-DD)",
+      "Choose who it's for.", "Choose people who are in this group."];
     expect(GROUP_DATE_ROUTE_ANSWERS).toEqual({
       add: { notFound: ["You are not a member of this group"], refusals },
       save: { notFound: ["That occasion no longer exists, or is not yours to edit"], refusals },

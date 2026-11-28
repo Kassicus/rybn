@@ -3,6 +3,7 @@ import { getSharedGroups } from "@/lib/actions/profile";
 import { createClient } from "@/lib/supabase/server";
 import { withSignedWishlistImages } from "@/lib/supabase/signed-image";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
+import { inChunks } from "@/lib/utils/chunks";
 import { shownDetails } from "@/lib/wishlist/details";
 import { readVisibleMarks } from "@/lib/wishlist/marks";
 import { databaseFailure } from "./action-response";
@@ -16,16 +17,8 @@ const OCCASION_COLUMNS =
 
 const unique = (ids: string[]) => [...new Set(ids)];
 
-/** A request address has a length limit, so a long id list is asked in chunks of at most this many. */
-const CHUNK = 100;
-
-/** Asks `ask` for each chunk of the (de-duplicated) ids in parallel and joins the answers; any failure fails the read. */
-export async function inChunks<T>(ids: string[], ask: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
-  const wanted = unique(ids);
-  const chunks: string[][] = [];
-  for (let i = 0; i < wanted.length; i += CHUNK) chunks.push(wanted.slice(i, i + CHUNK));
-  return (await Promise.all(chunks.map(ask))).flat();
-}
+/** Exported from here too, where the mobile readers have always imported it. */
+export { inChunks };
 
 /** The caller's own client throughout: row-level security decides what comes back. */
 export async function profiles(ids: string[]): Promise<Map<string, PersonRow>> {

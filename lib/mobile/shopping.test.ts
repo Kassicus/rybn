@@ -6,7 +6,8 @@ import { RULES } from "./wishlist";
 import { SHOPPING_RULES } from "./shopping-rules";
 import { buildGiftViews } from "./gifts";
 import type { GroupRole } from "./groups";
-import { mobileOccasion, occasionsInvolving, sharedGroupIds } from "./occasions";
+import type { UpcomingOccasion } from "@/lib/occasions/display";
+import { mobileOccasion, occasionsInvolving, sharedGroupIds, type PersonRow } from "./occasions";
 import {
   buildChoices,
   buildGroupList,
@@ -17,6 +18,7 @@ import {
   mobileListItem,
   orderListRows,
   parseClaimBody,
+  type ShoppingOccasion,
 } from "./shopping";
 
 const w = world(), views = w.giftViews();
@@ -60,36 +62,38 @@ describe("buildGroupPage", () => {
   const input = { callerId: SAM, group: { id: IDS.rivera, name: "Rivera Family", type: "family" as const, description: RIVERA_DESCRIPTION },
     members: rivera, roles: new Map(rivera.map((p) => [p.id, roleIn(IDS.rivera, p.id)])),
     itemCounts: w.itemCounts, upcoming: w.upcoming, profiles: w.profiles, views,
-    makers: new Map<string, string | null>([[IDS.xmas, SAM]]) };
+    makers: new Map<string, string | null>([[IDS.xmas, SAM], [IDS.dadBirthday, w.people.dad.id]]) };
   it("matches the group fixture", () => expect(buildGroupPage(input)).toEqual(fixture("group")));
   it("offers a change only on a date the caller made, or to an owner or admin", () => {
     const changes = (role: GroupRole, maker: string | null) => buildGroupPage({ ...input,
       roles: new Map([...input.roles, [SAM, role]]), makers: new Map([[IDS.xmas, maker]]) }).occasions.map((o) => o.change);
-    const xmas = { id: IDS.xmas };
-    // Christmas 2026 first, then Mom's Birthday, which is nobody's to change
-    expect(changes("member", SAM)).toEqual([xmas, null]);
-    expect(changes("member", w.people.dad.id)).toEqual([null, null]);
-    expect(changes("admin", w.people.dad.id)).toEqual([xmas, null]);
-    expect(changes("owner", w.people.dad.id)).toEqual([xmas, null]);
+    const xmas = { id: IDS.xmas }, dads = { id: IDS.dadBirthday };
+    // Christmas 2026 first, then Mom's Birthday, which is nobody's to change, then Dad's Birthday, which these makers
+    // do not name
+    expect(changes("member", SAM)).toEqual([xmas, null, null]);
+    expect(changes("member", w.people.dad.id)).toEqual([null, null, null]);
+    expect(changes("admin", w.people.dad.id)).toEqual([xmas, null, dads]);
+    expect(changes("owner", w.people.dad.id)).toEqual([xmas, null, dads]);
     // A maker whose account is gone, or a date whose maker was not read
-    expect(changes("member", null)).toEqual([null, null]);
-    expect(changes("admin", null)).toEqual([xmas, null]);
-    expect(buildGroupPage({ ...input, makers: new Map() }).occasions.map((o) => o.change)).toEqual([null, null]);
+    expect(changes("member", null)).toEqual([null, null, null]);
+    expect(changes("admin", null)).toEqual([xmas, null, dads]);
+    expect(buildGroupPage({ ...input, makers: new Map() }).occasions.map((o) => o.change)).toEqual([null, null, null]);
   });
   it("offers no change to a caller the roles do not name, as the database lets only a member change a date", () => {
     const roles = new Map([...input.roles].filter(([id]) => id !== SAM));
-    expect(buildGroupPage({ ...input, roles }).occasions.map((o) => o.change)).toEqual([null, null]);
+    expect(buildGroupPage({ ...input, roles }).occasions.map((o) => o.change)).toEqual([null, null, null]);
   });
   it("sends a date's row id and nothing else about who made it", () => {
     const page = buildGroupPage({ ...input, roles: new Map([...input.roles, [SAM, "admin" as const]]),
       makers: new Map([[IDS.xmas, "user_2gonABC"]]) });
-    expect(page.occasions.map((o) => o.change && Object.keys(o.change))).toEqual([["id"], null]);
+    expect(page.occasions.map((o) => o.change && Object.keys(o.change))).toEqual([["id"], null, ["id"]]);
     expect(JSON.stringify(page)).not.toContain("user_2gonABC");
   });
   it("offers no change on a birthday, whoever made its row", () => {
     const makers = new Map<string, string | null>([[IDS.xmas, SAM], [IDS.momBirthday, SAM]]);
     expect(buildGroupPage({ ...input, makers, roles: new Map([...input.roles, [SAM, "owner" as const]]) })
-      .occasions.map((o) => [o.occasion.kind, o.change])).toEqual([["group_date", { id: IDS.xmas }], ["birthday", null]]);
+      .occasions.map((o) => [o.occasion.kind, o.change])).toEqual(
+        [["group_date", { id: IDS.xmas }], ["birthday", null], ["group_date", { id: IDS.dadBirthday }]]);
   });
   it("reads anyone the roles do not name as a member, the caller included", () => {
     const page = buildGroupPage({ ...input, roles: new Map([[w.people.mom.id, "owner" as const]]) });
@@ -110,6 +114,84 @@ describe("buildGroupPage", () => {
   it("ticks only a person with a gift not yet given, and never the caller", () => {
     const given = buildGiftViews(w.giftRows().map((r) => (r.id === IDS.giftCatan ? { ...r, status: "given" as const } : r)), w.giftContext());
     expect(buildGroupPage({ ...input, views: given }).members.map((m) => m.hasGift)).toEqual([false, false, false, false, true, false]);
+  });
+});
+describe("a date for chosen people", () => {
+  const { mom, dad, gran, alex } = w.people;
+  const rivera = w.members.get(IDS.rivera)!;
+  const dadsBirthday = w.upcoming[4];
+  /** Dad's Birthday as the reader would give it if it were for these people still in the group, in its order. */
+  const forPeople = (...people: PersonRow[]): UpcomingOccasion => ({
+    ...dadsBirthday,
+    forPeople: people.map((p) => ({ id: p.id, username: p.username, displayName: p.display_name })),
+  });
+  const home = (callerId: string, upcoming: UpcomingOccasion[], members = w.members, giftViews = views) =>
+    buildHome({ callerId, upcoming, members, profiles: w.profiles, views: giftViews }).occasions;
+  const groupPage = (callerId: string, upcoming: UpcomingOccasion[], members = rivera) =>
+    buildGroupPage({ callerId, group: { id: IDS.rivera, name: "Rivera Family", type: "family", description: null },
+      members, roles: new Map(members.map((p) => [p.id, roleIn(IDS.rivera, p.id)])), itemCounts: w.itemCounts,
+      upcoming, profiles: w.profiles, views, makers: new Map([[IDS.dadBirthday, dad.id]]) }).occasions;
+  const listed = (entry: ShoppingOccasion) => entry.people.map((e) => e.person.id);
+  const titles = (entries: ShoppingOccasion[]) => entries.map((e) => e.occasion.title);
+
+  it("lists the chosen people still in the group but the caller, and counts only them", () => {
+    const momAndGran = forPeople(gran, mom);
+    const [asMom] = home(mom.id, [momAndGran]);
+    expect([listed(asMom), asMom.total, asMom.for]).toEqual([[gran.id], 1, { people: [gran.id, mom.id], includesYou: true }]);
+    const [asDad] = home(dad.id, [momAndGran]);
+    expect([listed(asDad), asDad.total, asDad.for]).toEqual([[gran.id, mom.id], 2, { people: [gran.id, mom.id], includesYou: false }]);
+    const [dadsAsMom] = home(mom.id, [dadsBirthday]);
+    expect([listed(dadsAsMom), dadsAsMom.total, dadsAsMom.for]).toEqual([[dad.id], 1, { people: [dad.id], includesYou: false }]);
+  });
+  it("counts as started only the people listed: a gift for anyone else filed under the date counts nowhere", () => {
+    const filed = buildGiftViews(w.giftRows().map((r) =>
+      (r.id === IDS.giftPhotoBook || r.id === IDS.giftCatan ? { ...r, occasion_id: IDS.dadBirthday } : r)), w.giftContext());
+    const [entry] = home(SAM, [forPeople(gran, mom)], w.members, filed);
+    expect(entry.people.map((e) => [e.person.id, e.giftCount])).toEqual([[gran.id, 0], [mom.id, 1]]);
+    expect([entry.started, entry.total]).toEqual([1, 2]);
+    expect(JSON.stringify(entry)).not.toContain(alex.id);
+  });
+  it("as Dad: his own date is off his Home, and on the group's page with nobody to shop for", () => {
+    expect(titles(home(dad.id, w.upcoming))).toEqual(
+      ["Sam Rivera's Birthday", "Christmas 2026", "Mom's Birthday", "Priya Shah's Birthday"]);
+    const page = groupPage(dad.id, w.upcoming);
+    expect(page.find((o) => o.occasion.title === "Dad's Birthday")).toEqual({
+      occasion: mobileOccasion(dadsBirthday), people: [], started: 0, total: 0,
+      for: { people: [dad.id], includesYou: true }, change: { id: IDS.dadBirthday },
+    });
+  });
+  it("a date for Dad and Gran, once Gran has left, is for Dad alone: off his Home, on the group's page with nobody listed", () => {
+    const withoutGran = rivera.filter((p) => p.id !== gran.id);
+    const before = forPeople(dad, gran);
+    const [stays] = home(dad.id, [before]);
+    expect([listed(stays), stays.for]).toEqual([[gran.id], { people: [dad.id, gran.id], includesYou: true }]);
+
+    const after = forPeople(dad);
+    expect(home(dad.id, [after], new Map([[IDS.rivera, withoutGran]]))).toEqual([]);
+    const [onPage] = groupPage(dad.id, [after], withoutGran);
+    expect(onPage).toMatchObject({ people: [], started: 0, total: 0, for: { people: [dad.id], includesYou: true } });
+    const [asMom] = home(mom.id, [after], new Map([[IDS.rivera, withoutGran]]));
+    expect([listed(asMom), asMom.total]).toEqual([[dad.id], 1]);
+  });
+  it("a date whose chosen people have all gone stays on Home and the group's page, with nobody listed", () => {
+    const nobody = forPeople();
+    const [onHome] = home(SAM, [nobody]);
+    expect(onHome).toMatchObject({ people: [], started: 0, total: 0, for: { people: [], includesYou: false } });
+    const [onPage] = groupPage(SAM, [nobody]);
+    expect(onPage).toMatchObject({ people: [], started: 0, total: 0, for: { people: [], includesYou: false } });
+  });
+  it("sends the date's people as the reader listed them, the caller among them, never sorted again", () => {
+    const [entry] = home(dad.id, [forPeople(mom, dad, gran)]);
+    expect([listed(entry), entry.for]).toEqual([[gran.id, mom.id], { people: [mom.id, dad.id, gran.id], includesYou: true }]);
+  });
+  it("says for: null on a date for everyone and on every birthday", () => {
+    expect(buildHome(homeInput).occasions.map((o) => o.for)).toEqual([null, null, null, { people: [dad.id], includesYou: false }]);
+  });
+  it("puts for straight after total, and before change on the group's page", () => {
+    expect(buildHome(homeInput).occasions.map((o) => Object.keys(o))).toEqual(
+      Array(4).fill(["occasion", "people", "started", "total", "for"]));
+    expect(groupPage(SAM, w.upcoming).map((o) => Object.keys(o))).toEqual(
+      Array(3).fill(["occasion", "people", "started", "total", "for", "change"]));
   });
 });
 describe("list items", () => {
@@ -178,6 +260,12 @@ describe("buildPersonList", () => {
 describe("buildChoices", () => {
   it("matches the gifts fixture's choices", () =>
     expect(buildChoices({ callerId: SAM, upcoming: w.upcoming, members: w.members })).toEqual(fixture("gifts").choices));
+  it("offers a date for Dad among Dad's occasions alone, and among the dates for a typed name", () => {
+    const choices = buildChoices({ callerId: SAM, upcoming: w.upcoming, members: w.members });
+    const key = `group_date:${IDS.dadBirthday}`;
+    expect(choices.people.filter((p) => p.occasions.some((o) => o.key === key)).map((p) => p.person.id)).toEqual([w.people.dad.id]);
+    expect(choices.groupDates.map((o) => o.key)).toEqual([IDS.xmasKey, key]);
+  });
 });
 describe("claims at the door", () => {
   it("accepts the request fixture, and No occasion", () => {

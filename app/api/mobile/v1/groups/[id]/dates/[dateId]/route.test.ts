@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fixture } from "@/lib/mobile/test-fixtures";
 import type { GroupMocks } from "@/lib/mobile/test-groups";
 
@@ -39,6 +39,10 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("PUT /api/mobile/v1/groups/[id]/dates/[dateId]", () => {
   it("answers 401 without a bearer, writing nothing", async () => {
     const res = await PUT(new Request(url(IDS.rivera, GRAN_80TH),
@@ -58,6 +62,48 @@ describe("PUT /api/mobile/v1/groups/[id]/dates/[dateId]", () => {
       .toEqual([[GRAN_80TH, { name: "Gran's 80th birthday", occasionDate: "2027-03-15" }]]);
     expect(holder.current.groupDateRow.mock.calls).toEqual([[GRAN_80TH]]);
   });
+
+  it("saves a body with no `for` (builds 7 and 8) with no forIds at all, so who the date is for stays as it was", async () => {
+    expect((await PUT(put(fixture("group-date-request")), ctx())).status).toBe(200);
+    const [, input] = holder.current.updateGroupDate.mock.calls[0];
+    expect(input).toStrictEqual({ name: "Gran's 80th", occasionDate: "2027-03-14" });
+    expect("forIds" in input).toBe(false);
+  });
+
+  it("saves `for: null` as null: the date becomes one for everyone", async () => {
+    expect((await PUT(put({ ...SAVE, for: null }), ctx())).status).toBe(200);
+    const [, input] = holder.current.updateGroupDate.mock.calls[0];
+    expect(input).toStrictEqual({ name: SAVE.name, occasionDate: SAVE.date, forIds: null });
+  });
+
+  it("saves a list of ids as the people the date is for, a repeated id once and the sender's own id kept", async () => {
+    const res = await PUT(put({ ...SAVE, for: ["user_2dadABC", "user_2abcDEF", "user_2dadABC"] }), ctx());
+    expect(res.status).toBe(200);
+    expect(holder.current.updateGroupDate.mock.calls[0][1].forIds).toEqual(["user_2dadABC", "user_2abcDEF"]);
+    // The answer is the bare occasion, with no `for` in it
+    expect(Object.keys((await res.json()).occasion)).not.toContain("for");
+  });
+
+  it.each([
+    [[], "Choose who it's for."],
+    [7, "Choose who it's for."],
+    [["user_2dadABC", 7], "Choose who it's for."],
+    [Array.from({ length: 501 }, (_, i) => `user_${i}`), "Choose people who are in this group."],
+    [Array.from({ length: 501 }, () => "user_2dadABC"), "Choose people who are in this group."],
+  ])("refuses `for` %j with 422 and writes nothing", async (value, message) => {
+    const res = await PUT(put({ ...SAVE, for: value }), ctx());
+    expect([res.status, (await res.json()).error]).toEqual([422, { code: "invalid", message }]);
+    expect(holder.current.groupNameOf).not.toHaveBeenCalled();
+    expect(holder.current.groupDateRow).not.toHaveBeenCalled();
+    expect(holder.current.updateGroupDate).not.toHaveBeenCalled();
+  });
+
+  it.each(["Choose who it's for.", "Choose people who are in this group."])(
+    "answers 422 with the action's sentence %j when the database refuses the people", async (message) => {
+      holder.current.updateGroupDate.mockResolvedValue({ error: message });
+      const res = await PUT(put({ ...SAVE, for: ["user_2dadABC"] }), ctx());
+      expect([res.status, (await res.json()).error]).toEqual([422, { code: "invalid", message }]);
+    });
 
   it("answers a name with hidden characters or a line break as the action stores it, on one line", async () => {
     const res = await PUT(put({ name: "Gran's\n80th\u{200B}\u{202E}party", date: "2027-03-15" }), ctx());

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fixture } from "@/lib/mobile/test-fixtures";
 import type { GroupMocks } from "@/lib/mobile/test-groups";
 
@@ -32,6 +32,10 @@ beforeEach(() => {
   holder.current = groupMocks();
   vi.stubEnv("MOBILE_MIN_BUILD", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("POST /api/mobile/v1/groups/[id]/dates", () => {
@@ -89,6 +93,50 @@ describe("POST /api/mobile/v1/groups/[id]/dates", () => {
       expect([res.status, (await res.json()).error]).toEqual([422, { code: "invalid", message }]);
     }
     expect(holder.current.createGroupDate).not.toHaveBeenCalled();
+  });
+
+  it("adds a date for chosen people with the new request fixture, passing the list on", async () => {
+    const res = await POST(post(fixture("group-date-for-request")), ctx());
+    expect(res.status).toBe(200);
+    expect(holder.current.createGroupDate.mock.calls)
+      .toEqual([[{ groupId: IDS.rivera, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["user_2dadABC"] }]]);
+    // The answer is the bare occasion, with no `for` in it
+    expect(Object.keys((await res.json()).occasion)).not.toContain("for");
+  });
+
+  it("adds the old request fixture, with no `for`, as a date for everyone: forIds is undefined", async () => {
+    expect((await POST(post(fixture("group-date-request")), ctx())).status).toBe(200);
+    expect(holder.current.createGroupDate.mock.calls[0][0].forIds).toBeUndefined();
+  });
+
+  it("adds a date with `for: null` as a date for everyone: forIds is null", async () => {
+    expect((await POST(post({ ...fixture("group-date-request"), for: null }), ctx())).status).toBe(200);
+    expect(holder.current.createGroupDate.mock.calls[0][0].forIds).toBeNull();
+  });
+
+  it("passes the sender's own id on, and a repeated id once", async () => {
+    await POST(post({ ...fixture("group-date-request"), for: ["user_2abcDEF", "user_2dadABC", "user_2abcDEF"] }), ctx());
+    expect(holder.current.createGroupDate.mock.calls[0][0].forIds).toEqual(["user_2abcDEF", "user_2dadABC"]);
+  });
+
+  it.each([
+    [[], "Choose who it's for."],
+    [7, "Choose who it's for."],
+    [["user_2dadABC", 7], "Choose who it's for."],
+    [Array.from({ length: 501 }, (_, i) => `user_${i}`), "Choose people who are in this group."],
+    [Array.from({ length: 501 }, () => "user_2dadABC"), "Choose people who are in this group."],
+  ])("refuses `for` %j with 422 and adds nothing", async (value, message) => {
+    const res = await POST(post({ ...fixture("group-date-request"), for: value }), ctx());
+    expect([res.status, (await res.json()).error]).toEqual([422, { code: "invalid", message }]);
+    expect(holder.current.groupNameOf).not.toHaveBeenCalled();
+    expect(holder.current.createGroupDate).not.toHaveBeenCalled();
+  });
+
+  it("answers 422 with the action's sentence when the database says a chosen person is not in the group", async () => {
+    holder.current.createGroupDate.mockResolvedValue({ error: "Choose people who are in this group." });
+    const res = await POST(post(fixture("group-date-for-request")), ctx());
+    expect([res.status, (await res.json()).error])
+      .toEqual([422, { code: "invalid", message: "Choose people who are in this group." }]);
   });
 
   it("answers 404 for a group the caller cannot read, adding nothing", async () => {

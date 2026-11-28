@@ -1,11 +1,15 @@
 import { isOccasionFor } from "@/lib/occasions/celebrant";
+import { soleChosenPerson } from "@/lib/occasions/audience";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
 
 /**
  * Where a row in the "Coming up" list links to.
  *
  * A giver needs the list, not the group. Celebrated occasions therefore link
- * to the celebrant's wishlist; only a group date has nowhere better to go.
+ * to the celebrant's wishlist, and so does a group date for exactly one
+ * person who is not the viewer: to that person's wishlist. Every other group
+ * date (for everyone, for more than one person, for nobody left, or for the
+ * viewer alone) has nowhere better to go than its group's page.
  *
  * The VIEWER'S OWN celebrated occasion is the one exception:
  * /wishlist/user/<self> only ever redirects straight back to /wishlist (see
@@ -22,16 +26,18 @@ import type { UpcomingOccasion } from "@/lib/occasions/display";
  * `/wishlist/user/<their partner>` -- their own anniversary linking to
  * somebody else's list.
  *
- * Extracted from UpcomingOccasions.tsx so it can be unit tested: this repo's
- * vitest config collects `*.test.ts` only, and there is no React testing
- * library to exercise the component. Same split, for the same reason, as
- * whenLabel.ts.
+ * Extracted from UpcomingOccasions.tsx so it can be unit tested. Same split,
+ * for the same reason, as whenLabel.ts.
  */
 export function hrefFor(
   o: UpcomingOccasion,
   viewerId: string | null
 ): string {
-  if (o.kind === "group_date" && o.groupId) return `/groups/${o.groupId}`;
+  if (o.kind === "group_date") {
+    const one = soleChosenPerson(o);
+    if (one && one.id !== viewerId) return `/wishlist/user/${one.id}`;
+    if (o.groupId) return `/groups/${o.groupId}`;
+  }
   if (o.celebrantId) {
     return isOccasionFor(o, viewerId)
       ? "/wishlist"

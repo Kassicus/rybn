@@ -1,13 +1,12 @@
+import { dateIsFor } from "@/lib/occasions/audience";
 import { isOccasionFor } from "@/lib/occasions/celebrant";
 import { occasionLabel, type UpcomingOccasion } from "@/lib/occasions/display";
 import { formatMonthDay } from "@/lib/utils/dates";
 
 /**
  * Pure logic behind ItemOccasionTags (components/wishlist/ItemOccasionTags.tsx),
- * pulled out so it can be unit tested -- this repo's vitest config only
- * collects `*.test.ts`, and there is no React testing library to exercise the
- * "use client" component itself (see vitest.config.ts, AGENTS.md-adjacent
- * environment notes for Task 4).
+ * kept here so each rule is unit tested on its own, apart from the "use client"
+ * component that draws it.
  */
 
 /**
@@ -38,9 +37,12 @@ import { formatMonthDay } from "@/lib/utils/dates";
  * still inserted unconditionally under the caller would have materialized a
  * SECOND occasion for every couple that tagged before claiming.
  *
- * A group_date carries no celebrant at all -- it is a shared occasion any
- * member of the group may tag toward -- so every group_date the caller can
- * see passes through unfiltered.
+ * A group_date carries no celebrant at all. One for everyone is a shared
+ * occasion any member of the group may tag toward, so it passes through; one
+ * for chosen people passes through only for those people (dateIsFor), so
+ * nobody is offered someone else's day for their own items. A tag already on
+ * an item for a date that is no longer offered stays until its owner takes it
+ * off, and its chip keeps the date's name (chipOccasions below).
  *
  * KNOWN GAP, deliberate -- do not "fix" by removing group_date from this
  * filter: tagging an item for a group_date currently has no read path. The
@@ -61,9 +63,25 @@ export function taggableOccasions(
   occasions: UpcomingOccasion[],
   userId: string
 ): UpcomingOccasion[] {
-  return occasions.filter(
-    (o) => o.kind === "group_date" || isOccasionFor(o, userId)
+  return occasions.filter((o) =>
+    o.kind === "group_date" ? dateIsFor(o, userId) : isOccasionFor(o, userId)
   );
+}
+
+/**
+ * Occasions that may NAME the chip of a tag already on the owner's own item:
+ * every one taggableOccasions() offers, plus every group date among
+ * `occasions`, offered or not. A group date for other people, or one whose
+ * chosen people have all gone, is still a date of the owner's group, so a tag
+ * for it keeps its name until the owner takes it off. Another person's
+ * birthday or anniversary is never among them. Kept in the order given.
+ */
+export function chipOccasions(
+  occasions: UpcomingOccasion[],
+  userId: string
+): UpcomingOccasion[] {
+  const offered = new Set(taggableOccasions(occasions, userId));
+  return occasions.filter((o) => o.kind === "group_date" || offered.has(o));
 }
 
 /**
@@ -129,6 +147,11 @@ export interface ResolvedTagChip {
  * Tagged occasion ids paired with the display info to render them as chips,
  * when that info is still available.
  *
+ * Only an occasion chipOccasions(availableOccasions, userId) admits names a
+ * chip, whatever `availableOccasions` holds: a group date the owner can see
+ * does, offered to them or not; another person's birthday or anniversary
+ * never does, and a chip for its id reads "Past occasion", as below.
+ *
  * A tag can outlive its occasion's presence in `availableOccasions`:
  * get_upcoming_occasions() is a "next N days" window, so once an occasion's
  * date has passed it drops out -- a derived birthday/anniversary reappears
@@ -142,10 +165,11 @@ export interface ResolvedTagChip {
  */
 export function resolveTaggedChips(
   taggedOccasionIds: string[],
-  availableOccasions: UpcomingOccasion[]
+  availableOccasions: UpcomingOccasion[],
+  userId: string
 ): ResolvedTagChip[] {
   const byId = new Map<string, UpcomingOccasion>();
-  for (const o of availableOccasions) {
+  for (const o of chipOccasions(availableOccasions, userId)) {
     if (o.occasionId) byId.set(o.occasionId, o);
   }
 

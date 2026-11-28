@@ -678,6 +678,14 @@ export type Database = {
           created_by: string | null
           created_at: string
           updated_at: string
+          // Whether a group_date is for chosen people (true) or for everyone
+          // in its group (false, the default); who they are is in
+          // occasion_people below. It stays true when every chosen person
+          // has gone. Only a group_date can be true
+          // (occasions_chosen_people_group_date). Set by add_group_date()
+          // when a date is added and by set_group_date_people() after
+          // (20261127000000_dates_for_people.sql).
+          for_chosen_people: boolean
         }
         Insert: {
           id?: string
@@ -691,6 +699,7 @@ export type Database = {
           created_by?: string | null
           created_at?: string
           updated_at?: string
+          for_chosen_people?: boolean
         }
         Update: {
           id?: string
@@ -704,6 +713,7 @@ export type Database = {
           created_by?: string | null
           created_at?: string
           updated_at?: string
+          for_chosen_people?: boolean
         }
         Relationships: [
           {
@@ -733,6 +743,56 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "user_profiles"
             referencedColumns: ["id"]
+          }
+        ]
+      }
+      // Who a group_date marked for_chosen_people is for: one row for each
+      // chosen person still in the date's group
+      // (20261127000000_dates_for_people.sql). PK is (occasion_id, user_id).
+      // Both foreign keys span two columns and are ON DELETE CASCADE:
+      // occasion_people_date ties a row to its date and that date's group
+      // (occasions (id, group_id)), and occasion_people_member to the
+      // person's membership of that group (group_members (group_id,
+      // user_id)), so a row goes when the date is deleted, when the person
+      // leaves the group or their profile is deleted, or when the group is
+      // deleted. There is no foreign key to user_profiles.
+      //
+      // A member of the group reads its dates' rows; nobody else reads any.
+      // authenticated may select only: rows are written by
+      // set_group_date_people() in the Functions block below.
+      occasion_people: {
+        Row: {
+          occasion_id: string
+          group_id: string
+          user_id: string
+          created_at: string
+        }
+        Insert: {
+          occasion_id: string
+          group_id: string
+          user_id: string
+          created_at?: string
+        }
+        Update: {
+          occasion_id?: string
+          group_id?: string
+          user_id?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "occasion_people_date"
+            columns: ["occasion_id", "group_id"]
+            isOneToOne: false
+            referencedRelation: "occasions"
+            referencedColumns: ["id", "group_id"]
+          },
+          {
+            foreignKeyName: "occasion_people_member"
+            columns: ["group_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "group_members"
+            referencedColumns: ["group_id", "user_id"]
           }
         ]
       }
@@ -1619,6 +1679,70 @@ export type Database = {
           p_link_id: string
         }
         Returns: boolean
+      }
+      // Sets who the group_date p_occasion_id is for
+      // (20261127000000_dates_for_people.sql). Null p_user_ids makes it for
+      // everyone (for_chosen_people false, no occasion_people row); a list
+      // makes it for exactly those people, each once (for_chosen_people
+      // true). Locks the date's row first. SECURITY DEFINER, pinned to
+      // requesting_user_id(); the caller may choose when they may change the
+      // date: its maker while a member of its group, or an admin of the
+      // group. Executable by authenticated alone. Every refusal comes before
+      // any write.
+      //
+      // Error codes, verified against the migration:
+      //   28000 not authenticated                    -- no Clerk JWT
+      //   42501 that date is not yours to change     -- not a group_date (or
+      //         no such date), or the caller is neither its maker and a
+      //         member nor an admin of its group; one message for all
+      //   22023 choose who it is for                 -- an empty list
+      //   22023 choose people who are in this group  -- a list naming
+      //         anyone who is not a member of the date's group
+      set_group_date_people: {
+        Args: {
+          p_occasion_id: string
+          p_user_ids: string[] | null
+        }
+        Returns: undefined
+      }
+      // Adds a group_date to p_group_id as the caller, and its people in the
+      // same call (20261127000000_dates_for_people.sql): created_by is
+      // requesting_user_id(), so the insert policy on occasions decides;
+      // for_chosen_people is set when p_user_ids is given, and then
+      // set_group_date_people() writes them. Null p_user_ids: a date for
+      // everyone. A refusal of the people undoes the insert. Returns the new
+      // date's id. SECURITY INVOKER. Executable by authenticated alone.
+      //
+      // Error codes: 42501 from the insert policy (the caller is not a
+      // member of the group), and set_group_date_people()'s 22023s.
+      add_group_date: {
+        Args: {
+          p_group_id: string
+          p_name: string
+          p_occasion_date: string
+          p_user_ids: string[] | null
+        }
+        Returns: string
+      }
+      // Changes the name and day of the group_date p_occasion_id as the
+      // caller, and, when p_set_people is true, who it is for, in the same
+      // call (20261127000000_dates_for_people.sql). The update policy on
+      // occasions decides: when no row changed (no such date, or not the
+      // caller's to change) it returns null and does nothing more. With
+      // p_set_people false, who the date is for stays as it was. A refusal
+      // of the people undoes the change of name and day. Returns the date's
+      // group_id. SECURITY INVOKER. Executable by authenticated alone.
+      //
+      // Error codes: set_group_date_people()'s 22023s.
+      save_group_date: {
+        Args: {
+          p_occasion_id: string
+          p_name: string
+          p_occasion_date: string
+          p_set_people: boolean
+          p_user_ids: string[] | null
+        }
+        Returns: string | null
       }
     }
     Enums: {

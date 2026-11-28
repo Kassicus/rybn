@@ -13,6 +13,8 @@ describe("the group date actions' sentences", () => {
       name: "Give this occasion a name",
       nameTooLong: "Keep the name to 200 characters or fewer.",
       date: "Please enter a valid date (YYYY-MM-DD)",
+      chooseWho: "Choose who it's for.",
+      notInGroup: "Choose people who are in this group.",
     });
   });
 

@@ -7,10 +7,12 @@ import {
   daysUntil,
   type UpcomingOccasion,
 } from "@/lib/occasions/display";
+import { forLabel, isForChosenPeople } from "@/lib/occasions/audience";
 import { RelativeWhen } from "./RelativeWhen";
 import { whenLabel } from "./whenLabel";
 import { hrefFor } from "./hrefFor";
 import { GroupDateActions } from "./GroupDateActions";
+import type { DateAudienceMember } from "./DateAudienceField";
 
 // Same icon vocabulary DateReminderBanner.tsx already established, so the two
 // surfaces do not disagree about what a birthday looks like.
@@ -28,10 +30,10 @@ const ICON = {
 interface UpcomingOccasionsProps {
   occasions: UpcomingOccasion[];
   limit?: number;
-  /** The signed-in viewer, used only to route their own occasion straight to
-   *  /wishlist instead of through the self-redirect. Never used for
-   *  filtering or authorization -- `occasions` already arrived pre-filtered
-   *  by getUpcomingOccasions(). */
+  /** The signed-in viewer, used only for where a row links to (hrefFor) and
+   *  to say "For you" on a date they are one of the people of. Never used
+   *  for filtering or authorization -- `occasions` already arrived
+   *  pre-filtered by getUpcomingOccasions(). */
   viewerId?: string | null;
   /**
    * Offers edit/delete on each group-date row via GroupDateActions. Off by
@@ -40,6 +42,11 @@ interface UpcomingOccasionsProps {
    * though they render the same occasion rows.
    */
   manageGroupDates?: boolean;
+  /**
+   * Every member of the group, handed to GroupDateActions' edit dialog to
+   * choose who a date is for. Only a page that sets manageGroupDates needs it.
+   */
+  members?: DateAudienceMember[];
 }
 
 /**
@@ -78,6 +85,7 @@ export function UpcomingOccasions({
   limit = 5,
   viewerId = null,
   manageGroupDates = false,
+  members = [],
 }: UpcomingOccasionsProps) {
   // No empty state. An empty card would compete with the dashboard tiles for
   // attention while saying nothing.
@@ -94,6 +102,9 @@ export function UpcomingOccasions({
           // behind it at all.
           const showActions =
             manageGroupDates && o.kind === "group_date" && o.occasionId;
+          // "For Dad", "For you and Gran"; null for a date for everyone, or
+          // one whose people have all gone, and for a birthday or anniversary.
+          const forWhom = forLabel(o, viewerId);
           return (
             <li
               // Derived occasions have no id until phase 2 materializes one,
@@ -119,6 +130,7 @@ export function UpcomingOccasions({
                         occasionDate={o.occasionDate}
                         serverLabel={whenLabel(daysUntil(o.occasionDate))}
                       />
+                      {forWhom ? ` · ${forWhom}` : ""}
                       {o.groupName ? ` · ${o.groupName}` : ""}
                     </Text>
                   </div>
@@ -128,6 +140,12 @@ export function UpcomingOccasions({
                     occasionId={o.occasionId as string}
                     name={o.name ?? ""}
                     occasionDate={o.occasionDate}
+                    forIds={
+                      isForChosenPeople(o)
+                        ? (o.forPeople ?? []).map((p) => p.id)
+                        : null
+                    }
+                    members={members}
                   />
                 )}
               </div>

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getUserId } from "@/lib/auth/require-auth";
+import { dateIsFor, type Audience } from "@/lib/occasions/audience";
 
 /**
  * Owner-only tagging: which occasion(s) an item was meant for.
@@ -107,11 +108,21 @@ export async function tagItemForMyOccasion(
  * filter alone would reject it even under an admin client), and reusing RLS
  * rather than re-deriving it means a group_date row only comes back if the
  * caller is actually a member of that group -- "Members can view their
- * groups' occasions" in 20260910100000_occasions_schema.sql. One generic
- * message covers a nonexistent id, the wrong kind, and a real group_date the
- * caller cannot see, for the same no-oracle reason untagItem documents
- * below: distinguishing them would let a caller probe which occasion ids
- * exist and what kind they are.
+ * groups' occasions" in 20260910100000_occasions_schema.sql.
+ *
+ * The same lookup reads whether the date is for chosen people and who they
+ * are, and the date is taken only when dateIsFor() (lib/occasions/
+ * audience.ts) answers that it is for the caller: a date for everyone, or one
+ * whose chosen people include them. That is the same rule the tag picker
+ * offers a group's dates by (taggableOccasions(), lib/occasions/taggable.ts).
+ * A date for chosen people none of whom is still in the group is for nobody,
+ * and is not taken.
+ *
+ * One generic message covers a nonexistent id, the wrong kind, a real
+ * group_date the caller cannot see, a date for other people, and a date for
+ * nobody now, for the same no-oracle reason untagItem documents below:
+ * distinguishing them would let a caller probe which occasion ids exist and
+ * what kind they are.
  *
  * A 42501 from the insert below means what it means everywhere else in this
  * file: the ITEM is not the caller's. That check is unaffected by, and
@@ -131,7 +142,7 @@ export async function tagItemForGroupDate(
 
   const { data: occasion, error: occasionError } = await supabase
     .from("occasions")
-    .select("id")
+    .select("id, for_chosen_people, occasion_people ( user_id )")
     .eq("id", occasionId)
     .eq("kind", "group_date")
     .maybeSingle();
@@ -144,7 +155,20 @@ export async function tagItemForGroupDate(
     return { error: "Failed to tag this item. Please try again." };
   }
 
-  if (!occasion) {
+  // The row is a group_date (the lookup's own filter). dateIsFor reads only
+  // the chosen people's ids, so their names are not read.
+  const audience: Audience | null = occasion && {
+    kind: "group_date",
+    forPeople: occasion.for_chosen_people
+      ? occasion.occasion_people.map(({ user_id }) => ({
+          id: user_id,
+          username: null,
+          displayName: null,
+        }))
+      : null,
+  };
+
+  if (!audience || !dateIsFor(audience, userId)) {
     return { error: "That occasion no longer exists, or is not yours to tag" };
   }
 

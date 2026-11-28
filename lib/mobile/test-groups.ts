@@ -28,7 +28,7 @@ export function bookSwap(): UpcomingOccasion {
   return {
     occasionId: BOOK_SWAP, kind: "group_date", name: "Book swap", occasionDate: "2026-12-05", celebrantId: null,
     celebrantUsername: null, celebrantDisplayName: null, groupId: IDS.bookClub, groupName: "Book Club",
-    partnerId: null, partnerUsername: null, partnerDisplayName: null,
+    partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null,
   };
 }
 

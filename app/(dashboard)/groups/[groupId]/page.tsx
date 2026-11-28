@@ -8,6 +8,7 @@ import { BreadcrumbSetter } from "@/components/layout/BreadcrumbSetter";
 import { getGroupById } from "@/lib/actions/groups";
 import { getUpcomingOccasions } from "@/lib/actions/occasions";
 import { occasionInvolvesAny } from "@/lib/occasions/celebrant";
+import { personName } from "@/lib/occasions/audience";
 import { CopyInviteCode } from "@/components/groups/CopyInviteCode";
 import { InviteMembersButton } from "@/components/groups/InviteMembersButton";
 import { UpcomingOccasions } from "@/components/occasions/UpcomingOccasions";
@@ -71,6 +72,18 @@ export default async function GroupDetailPage({
     // a single person, applied to both halves of a shared occasion.
     return occasionInvolvesAny(occasion, memberIds);
   });
+
+  // Who a date can be for, in the date dialogs: every member, the viewer
+  // included, in the order the members list below shows them, each named as a
+  // date's people are named.
+  const dateMembers = (group.group_members ?? []).map((member) => ({
+    id: member.user_id,
+    name: personName({
+      id: member.user_id,
+      username: member.user_profiles?.username ?? null,
+      displayName: member.user_profiles?.display_name ?? null,
+    }),
+  }));
 
   const Icon = groupTypeIcons[group.type as keyof typeof groupTypeIcons] || Grid;
 
@@ -158,13 +171,17 @@ export default async function GroupDetailPage({
           <Text size="sm" className="font-medium">
             Occasions
           </Text>
-          <NewGroupDateButton groupId={group.id} />
+          <NewGroupDateButton groupId={group.id} members={dateMembers} />
         </div>
         {groupOccasions.length > 0 ? (
+          // Every one of them, not the list's first five: this is the group's
+          // calendar, and a group date is edited from its own row.
           <UpcomingOccasions
             occasions={groupOccasions}
+            limit={groupOccasions.length}
             viewerId={userId}
             manageGroupDates
+            members={dateMembers}
           />
         ) : (
           <Text variant="secondary" size="sm">

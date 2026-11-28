@@ -58,6 +58,7 @@ function sharedAnniversary(
     partnerId: PARTNER,
     partnerUsername: "sam",
     partnerDisplayName: "Sam",
+    forPeople: null,
     ...over,
   };
 }
