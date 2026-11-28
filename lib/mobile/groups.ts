@@ -172,7 +172,8 @@ export function parseGroupDateBody(raw: unknown): { ok: true; name: string; date
 
 /**
  * The occasion a group date the action has just saved is, as GET /groups/{id} sends it: its name on one line and
- * trimmed (tidyGroupText), as the action stores it.
+ * trimmed (tidyGroupText), as the action stores it. forPeople is null: this occasion is only ever titled, never asked
+ * who it is for.
  */
 export function groupDateOccasion(id: string, name: string, date: string, group: { id: string; name: string }): MobileOccasion {
   return mobileOccasion({
@@ -188,5 +189,6 @@ export function groupDateOccasion(id: string, name: string, date: string, group:
     partnerId: null,
     partnerUsername: null,
     partnerDisplayName: null,
+    forPeople: null,
   });
 }

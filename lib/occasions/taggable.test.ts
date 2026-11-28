@@ -24,6 +24,7 @@ function birthday(over: Partial<UpcomingOccasion> = {}): UpcomingOccasion {
     partnerId: null,
     partnerUsername: null,
     partnerDisplayName: null,
+    forPeople: null,
     ...over,
   };
 }
@@ -42,6 +43,7 @@ function groupDate(over: Partial<UpcomingOccasion> = {}): UpcomingOccasion {
     partnerId: null,
     partnerUsername: null,
     partnerDisplayName: null,
+    forPeople: null,
     ...over,
   };
 }

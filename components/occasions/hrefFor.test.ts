@@ -20,6 +20,7 @@ function occasion(over: Partial<UpcomingOccasion> = {}): UpcomingOccasion {
     partnerId: PARTNER,
     partnerUsername: "sam",
     partnerDisplayName: "Sam",
+    forPeople: null,
     ...over,
   };
 }

@@ -1,27 +1,30 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 /**
- * getUpcomingOccasions() is a thin mapper: get_upcoming_occasions() does all
- * the real work (privacy, derivation, the union) inside the database, so the
- * one thing this action can get wrong on its own is the 12-column
- * snake_case -> camelCase row mapping (9 original plus the 3 partner_*
- * columns added when a couple's anniversary can be shown as one row). That
- * is exactly the kind of bug that type-checks cleanly -- swapping
- * celebrant_username and celebrant_display_name, say, both `string | null`,
- * or silently dropping partner_id into a hardcoded null -- and would ship
- * silently without a test pinning the mapping column by column.
+ * get_upcoming_occasions() does the real work of getUpcomingOccasions()
+ * (privacy, derivation, the union) inside the database, so one thing this
+ * action can get wrong on its own is the 12-column snake_case -> camelCase
+ * row mapping (9 original plus the 3 partner_* columns added when a couple's
+ * anniversary can be shown as one row). That is exactly the kind of bug that
+ * type-checks cleanly -- swapping celebrant_username and
+ * celebrant_display_name, say, both `string | null`, or silently dropping
+ * partner_id into a hardcoded null -- and would ship silently without a test
+ * pinning the mapping column by column. The other is its own second read of
+ * who each group date is for, which has its own describe block below.
  *
  * Follows the mocking pattern established in ./invitations.test.ts: mock
  * @/lib/supabase/server and @/lib/auth/require-auth the same way. Task 5's
  * three writers below DO revalidate, unlike getUpcomingOccasions, so
  * next/cache is now mocked too -- omitted when this file only had a reader.
  *
- * getUpcomingOccasions only ever calls supabase.rpc(), so its own tests keep
- * the simple rpc-only stub. The writers below call .from(...).insert() /
- * .update() / .delete(), so the shared supabase mock also grows the
- * chainable table mock from ./invitations.test.ts, with insert/update/delete
- * spied so a test can assert on the exact payload sent to Postgres (e.g.
- * that created_by is the caller's id, not something defaulted).
+ * getUpcomingOccasions calls supabase.rpc(), and then, when a group date is
+ * among its rows, .from(...).select().in() on occasions and user_profiles.
+ * The writers below call .from(...).insert() / .update() / .delete(), so the
+ * shared supabase mock also grows the chainable table mock from
+ * ./invitations.test.ts, with insert/update/delete spied so a test can
+ * assert on the exact payload sent to Postgres (e.g. that created_by is the
+ * caller's id, not something defaulted), and select/in spied so a test can
+ * assert on what each read asks for.
  */
 
 const getUserId = vi.fn();
@@ -37,6 +40,8 @@ const insertSpy = vi.fn();
 const updateSpy = vi.fn();
 const deleteSpy = vi.fn();
 const eqSpy = vi.fn();
+const selectSpy = vi.fn();
+const inSpy = vi.fn();
 
 /**
  * Same shape as invitations.test.ts's createSupabaseMock: every chain method
@@ -65,9 +70,16 @@ function createSupabaseMock(script: Record<string, unknown[]>) {
       };
 
       const chain: Record<string, unknown> = {
-        select: () => chain,
+        select: (...args: unknown[]) => {
+          selectSpy(table, ...args);
+          return chain;
+        },
         eq: (...args: unknown[]) => {
           eqSpy(table, ...args);
+          return chain;
+        },
+        in: (...args: unknown[]) => {
+          inSpy(table, ...args);
           return chain;
         },
         insert: (payload: unknown) => {
@@ -110,9 +122,9 @@ const GROUP_ID = "11111111-1111-1111-8111-111111111111";
 beforeEach(() => {
   vi.clearAllMocks();
   getUserId.mockResolvedValue("user_123");
-  // Reassigned per-test where a writer test needs specific scripted
-  // responses; getUpcomingOccasions's own tests never touch .from(), so an
-  // empty script is fine as the default.
+  // Reassigned per-test where a test needs specific scripted responses; a
+  // getUpcomingOccasions test whose rows hold no group date never touches
+  // .from(), so an empty script is fine as the default.
   supabase = createSupabaseMock({});
 });
 
@@ -168,6 +180,7 @@ describe("getUpcomingOccasions", () => {
         partnerId: "partner-id-1",
         partnerUsername: "partner-username-1",
         partnerDisplayName: "partner-display-name-1",
+        forPeople: null,
       },
     ]);
   });
@@ -223,11 +236,15 @@ describe("getUpcomingOccasions", () => {
         partnerId: null,
         partnerUsername: null,
         partnerDisplayName: null,
+        forPeople: null,
       },
     ]);
   });
 
   it("maps a group-date row, where celebrant_id and both celebrant name columns are NULL", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{ data: [{ id: "occasion-id-3", for_chosen_people: false, occasion_people: [] }], error: null }],
+    });
     rpc.mockResolvedValue({
       data: [
         {
@@ -264,6 +281,7 @@ describe("getUpcomingOccasions", () => {
         partnerId: null,
         partnerUsername: null,
         partnerDisplayName: null,
+        forPeople: null,
       },
     ]);
   });
@@ -298,6 +316,178 @@ describe("getUpcomingOccasions", () => {
 
     expect(result).toEqual({ error: "Not authenticated" });
     expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * After its own read, getUpcomingOccasions reads who each group date among the rows is for (the date's mark and its
+ * people), and the names of those people. A date for chosen people must never reach a page as a date for everyone, so
+ * either read failing fails the whole call.
+ */
+describe("getUpcomingOccasions: who each group date is for", () => {
+  /** A row as get_upcoming_occasions returns it: a group's date with this id, or a birthday or anniversary. */
+  function rpcRow(id: string, kind: "group_date" | "birthday" | "anniversary" = "group_date") {
+    const groupDate = kind === "group_date";
+    return {
+      occasion_id: groupDate ? id : null,
+      kind,
+      name: groupDate ? `Date ${id}` : null,
+      occasion_date: "2026-12-25",
+      celebrant_id: groupDate ? null : `celebrant-${id}`,
+      celebrant_username: groupDate ? null : `username-${id}`,
+      celebrant_display_name: null,
+      group_id: groupDate ? GROUP_ID : null,
+      group_name: groupDate ? "Rivera Family" : null,
+      partner_id: null,
+      partner_username: null,
+      partner_display_name: null,
+    };
+  }
+
+  const PEOPLE_COLUMNS = "id, for_chosen_people, occasion_people ( user_id )";
+  const NAME_COLUMNS = "id, username, display_name";
+  const timedOut = { code: "57014", message: "canceling statement due to statement timeout" };
+
+  it("no group date among the rows makes no second read, and every forPeople is null", async () => {
+    rpc.mockResolvedValue({ data: [rpcRow("b", "birthday"), rpcRow("a", "anniversary")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => o.forPeople)).toEqual([null, null]);
+    expect(selectSpy).not.toHaveBeenCalled();
+  });
+
+  it("reads the group dates' marks once, by id; a date whose mark is false has null, and no names are read", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{ data: [{ id: "o1", for_chosen_people: false, occasion_people: [] }], error: null }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1"), rpcRow("b", "birthday")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => [o.kind, o.forPeople])).toEqual([["group_date", null], ["birthday", null]]);
+    expect(selectSpy.mock.calls).toEqual([["occasions", PEOPLE_COLUMNS]]);
+    expect(inSpy.mock.calls).toEqual([["occasions", "id", ["o1"]]]);
+  });
+
+  it("a date for two people has them by name then id", async () => {
+    // Mom's id and username both sort before Dad's, so only the name puts Dad first. The two Sams share a name, and
+    // the later id has the earlier username, so only the id puts user_a first. Both dates list them out of order.
+    supabase = createSupabaseMock({
+      occasions: [{
+        data: [
+          { id: "o1", for_chosen_people: true, occasion_people: [{ user_id: "user_1mom" }, { user_id: "user_9dad" }] },
+          { id: "o2", for_chosen_people: true, occasion_people: [{ user_id: "user_b" }, { user_id: "user_a" }] },
+        ],
+        error: null,
+      }],
+      user_profiles: [{
+        data: [
+          { id: "user_1mom", username: "alpha", display_name: "Mom" },
+          { id: "user_9dad", username: "zed", display_name: "Dad" },
+          { id: "user_a", username: "sam-z", display_name: "Sam" },
+          { id: "user_b", username: "sam-a", display_name: "Sam" },
+        ],
+        error: null,
+      }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1"), rpcRow("o2")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => o.forPeople)).toEqual([
+      [{ id: "user_9dad", username: "zed", displayName: "Dad" }, { id: "user_1mom", username: "alpha", displayName: "Mom" }],
+      [{ id: "user_a", username: "sam-z", displayName: "Sam" }, { id: "user_b", username: "sam-a", displayName: "Sam" }],
+    ]);
+    expect(selectSpy).toHaveBeenCalledWith("user_profiles", NAME_COLUMNS);
+    const namesAsked = inSpy.mock.calls.filter(([table]) => table === "user_profiles");
+    expect(namesAsked).toHaveLength(1);
+    expect([...(namesAsked[0][2] as string[])].sort()).toEqual(["user_1mom", "user_9dad", "user_a", "user_b"]);
+  });
+
+  it("a chosen person whose profile does not come back keeps null names", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{
+        data: [{ id: "o1", for_chosen_people: true, occasion_people: [{ user_id: "user_gone" }, { user_id: "user_9dad" }] }],
+        error: null,
+      }],
+      user_profiles: [{ data: [{ id: "user_9dad", username: "zed", display_name: "Dad" }], error: null }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => o.forPeople)).toEqual([[
+      { id: "user_9dad", username: "zed", displayName: "Dad" },
+      { id: "user_gone", username: null, displayName: null },
+    ]]);
+  });
+
+  it("a date whose mark is true with no rows has [], and no names are read", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{ data: [{ id: "o1", for_chosen_people: true, occasion_people: [] }], error: null }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => o.forPeople)).toEqual([[]]);
+    expect(selectSpy.mock.calls).toEqual([["occasions", PEOPLE_COLUMNS]]);
+  });
+
+  it("the second read failing answers its sentence and no data, never a date for everyone", async () => {
+    supabase = createSupabaseMock({ occasions: [{ data: null, error: timedOut }] });
+    rpc.mockResolvedValue({ data: [rpcRow("o1"), rpcRow("b", "birthday")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result).toEqual({ error: "Failed to load upcoming occasions." });
+    expect(result.data).toBeUndefined();
+  });
+
+  it("the names read failing answers the same sentence and no data", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{ data: [{ id: "o1", for_chosen_people: true, occasion_people: [{ user_id: "user_9dad" }] }], error: null }],
+      user_profiles: [{ data: null, error: timedOut }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1"), rpcRow("b", "birthday")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result).toEqual({ error: "Failed to load upcoming occasions." });
+    expect(result.data).toBeUndefined();
+  });
+
+  it("asks for the dates in chunks of at most 100 ids, and one chunk failing fails the whole call", async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `o${i}`);
+    const forEveryone = (chunk: string[]) => chunk.map((id) => ({ id, for_chosen_people: false, occasion_people: [] }));
+    rpc.mockResolvedValue({ data: ids.map((id) => rpcRow(id)), error: null });
+
+    supabase = createSupabaseMock({
+      occasions: [
+        { data: forEveryone(ids.slice(0, 100)), error: null },
+        { data: forEveryone(ids.slice(100)), error: null },
+      ],
+    });
+    const whole = await getUpcomingOccasions();
+    expect(whole.data).toHaveLength(150);
+    expect(inSpy.mock.calls.map(([, , chunk]) => (chunk as string[]).length)).toEqual([100, 50]);
+
+    supabase = createSupabaseMock({
+      occasions: [{ data: forEveryone(ids.slice(0, 100)), error: null }, { data: null, error: timedOut }],
+    });
+    expect(await getUpcomingOccasions()).toEqual({ error: "Failed to load upcoming occasions." });
+  });
+
+  it("a group date missing from the second read is left out", async () => {
+    supabase = createSupabaseMock({
+      occasions: [{ data: [{ id: "o2", for_chosen_people: false, occasion_people: [] }], error: null }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1"), rpcRow("b", "birthday"), rpcRow("o2")], error: null });
+
+    const result = await getUpcomingOccasions();
+
+    expect(result.data?.map((o) => o.occasionId ?? o.kind)).toEqual(["birthday", "o2"]);
   });
 });
 

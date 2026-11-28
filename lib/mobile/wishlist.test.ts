@@ -160,7 +160,7 @@ describe("planTags", () => {
     const groupDate = (i: number): UpcomingOccasion => ({ occasionId: `66666666-0000-4000-8000-${String(i).padStart(12, "0")}`,
       kind: "group_date", name: `Date ${i}`, occasionDate: "2026-12-01", celebrantId: null, celebrantUsername: null,
       celebrantDisplayName: null, groupId: IDS.rivera, groupName: "Rivera Family", partnerId: null, partnerUsername: null,
-      partnerDisplayName: null });
+      partnerDisplayName: null, forPeople: null });
     const many = Array.from({ length: 26 }, (_, i) => groupDate(i));
     const has = (n: number) => many.slice(0, n).map((o) => ({ occasionId: o.occasionId!, occasion: wishlistOccasion(o, SAM) }));
     it("allows 20 dates new to the item", () => {
@@ -367,7 +367,8 @@ describe("wishlistOccasion", () => {
   const w = world();
   const anniversary = (celebrant: string, partner: string | null): UpcomingOccasion => ({ occasionId: null, kind: "anniversary",
     name: null, occasionDate: "2027-03-08", celebrantId: celebrant, celebrantUsername: null, celebrantDisplayName: "Alex Rivera",
-    groupId: null, groupName: null, partnerId: partner, partnerUsername: null, partnerDisplayName: partner === null ? null : "Sam Rivera" });
+    groupId: null, groupName: null, partnerId: partner, partnerUsername: null, partnerDisplayName: partner === null ? null : "Sam Rivera",
+    forPeople: null });
   it("titles the caller's own birthday 'Your birthday'", () =>
     expect(wishlistOccasion(w.upcoming[0], SAM)).toEqual(
       { key: KEYS.samBirthday, kind: "birthday", title: "Your birthday", date: "2026-11-30", group: null }));

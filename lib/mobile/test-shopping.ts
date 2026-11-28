@@ -72,16 +72,16 @@ export function world() {
   const upcoming: UpcomingOccasion[] = [
     { occasionId: null, kind: "birthday", name: null, occasionDate: "2026-11-30", celebrantId: people.sam.id,
       celebrantUsername: "sam", celebrantDisplayName: "Sam Rivera", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: IDS.xmas, kind: "group_date", name: "Christmas 2026", occasionDate: "2026-12-25", celebrantId: null,
       celebrantUsername: null, celebrantDisplayName: null, groupId: IDS.rivera, groupName: "Rivera Family",
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: IDS.momBirthday, kind: "birthday", name: null, occasionDate: "2027-01-14", celebrantId: people.mom.id,
       celebrantUsername: "maria", celebrantDisplayName: "Mom", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
     { occasionId: null, kind: "birthday", name: null, occasionDate: "2027-02-03", celebrantId: people.priya.id,
       celebrantUsername: "priya", celebrantDisplayName: "Priya Shah", groupId: null, groupName: null,
-      partnerId: null, partnerUsername: null, partnerDisplayName: null },
+      partnerId: null, partnerUsername: null, partnerDisplayName: null, forPeople: null },
   ];
   const occasionRows: OccasionRow[] = [
     { id: IDS.xmas, kind: "group_date", name: "Christmas 2026", occasion_date: "2026-12-25", celebrant_id: null,

@@ -17,7 +17,8 @@ import {
 const w = world(), home = fixture("home");
 const couple = (a: PersonRow, b: PersonRow | null): UpcomingOccasion => ({ occasionId: null, kind: "anniversary", name: null,
   occasionDate: "2027-03-08", celebrantId: a.id, celebrantUsername: a.username, celebrantDisplayName: a.display_name, groupId: null,
-  groupName: null, partnerId: b?.id ?? null, partnerUsername: b?.username ?? null, partnerDisplayName: b?.display_name ?? null });
+  groupName: null, partnerId: b?.id ?? null, partnerUsername: b?.username ?? null, partnerDisplayName: b?.display_name ?? null,
+  forPeople: null });
 
 describe("mobilePerson", () => {
   it("matches the fixture's people", () => expect(mobilePerson(w.people.mom)).toEqual(home.occasions[0].people[4].person));

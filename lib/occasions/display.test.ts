@@ -15,6 +15,7 @@ function make(over: Partial<UpcomingOccasion> = {}): UpcomingOccasion {
     partnerId: null,
     partnerUsername: null,
     partnerDisplayName: null,
+    forPeople: null,
     ...over,
   };
 }
@@ -61,6 +62,7 @@ describe("occasionLabel (shared anniversary)", () => {
     celebrantUsername: "alex", celebrantDisplayName: "Alex",
     groupId: null, groupName: null,
     partnerId: null, partnerUsername: null, partnerDisplayName: null,
+    forPeople: null,
   };
 
   it("names both partners when the viewer can see both", () => {

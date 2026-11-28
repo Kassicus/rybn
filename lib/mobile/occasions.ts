@@ -75,6 +75,10 @@ export interface OccasionRow {
   groups: { name: string } | null;
 }
 
+/**
+ * forPeople is null: an occasion made from a row here (a gift's or a tag's occasion) is only ever titled and dated,
+ * never asked who it is for, so its people are not read.
+ */
 export function occasionFromRow(row: OccasionRow, profiles: ReadonlyMap<string, PersonRow>): UpcomingOccasion {
   const celebrant = row.celebrant_id === null ? undefined : profiles.get(row.celebrant_id);
   const partner = row.partner_id === null ? undefined : profiles.get(row.partner_id);
@@ -91,6 +95,7 @@ export function occasionFromRow(row: OccasionRow, profiles: ReadonlyMap<string, 
     partnerId: row.partner_id,
     partnerUsername: partner?.username ?? null,
     partnerDisplayName: partner?.display_name ?? null,
+    forPeople: null,
   };
 }
 
