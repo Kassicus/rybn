@@ -1,10 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { StoredGift } from "@/lib/mobile/gifts";
+import { memoryGiftStore, type MemoryGiftStore } from "@/lib/mobile/test-gift-store";
+import { oven } from "@/lib/mobile/test-shopping-mocks";
+import { IDS } from "@/lib/mobile/test-shopping";
 
 /**
  * Follows the mocking pattern established in ./occasions.test.ts: mock
- * @/lib/auth/require-auth and @/lib/supabase/server the same way. claims.ts
- * never calls next/cache, unlike occasions.ts's writers, so that mock is not
- * needed here.
+ * @/lib/auth/require-auth, @/lib/supabase/server and next/cache the same way.
+ *
+ * claimItem and releaseClaim also keep the caller's gift tracker in step
+ * (lib/gift-tracking/claimed-gift.ts). The tracker is reached through
+ * createGiftStore, mocked here with the in-memory store the app's own tests
+ * use; the filing rules themselves are tested in lib/mobile/reconcile.test.ts.
  *
  * Every function under test calls .rpc() (claimItem, releaseClaim) or
  * .from(...).select() plus .rpc("visible_item_marks") (getActiveClaims),
@@ -80,6 +87,18 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
+const revalidatePath = vi.fn();
+vi.mock("next/cache", () => ({
+  revalidatePath: (...args: unknown[]) => revalidatePath(...args),
+}));
+
+/** The caller's tracker. Each test that reaches it seeds its own; by default it is empty. */
+let giftStore: MemoryGiftStore;
+const createGiftStore = vi.fn();
+vi.mock("@/lib/mobile/gift-store-live", () => ({
+  createGiftStore: (...args: unknown[]) => createGiftStore(...args),
+}));
+
 const { claimItem, releaseClaim, getActiveClaims } = await import("./claims");
 
 const ITEM_ID = "11111111-1111-1111-8111-111111111111";
@@ -91,6 +110,22 @@ beforeEach(() => {
   rpc.mockReset();
   getUserId.mockResolvedValue("user_123");
   supabase = createSupabaseMock({});
+  giftStore = memoryGiftStore("user_123");
+  createGiftStore.mockImplementation(async () => giftStore);
+});
+
+/**
+ * The caller's claim on Mom's Dutch oven as the tracker reads it once claim_wishlist_item() has made it. With no
+ * occasion, so it is held whatever today's date is.
+ */
+const ovenClaim = () => oven({ occasionId: null, occasionDate: null });
+const MOM = { id: "f0e1d2c3-0001-4c00-8000-000000000001", user_id: "user_123", name: "Mom", person_id: "user_2momABC" };
+const ovenGift = (over: Partial<StoredGift> = {}): StoredGift & { user_id: string } => ({
+  id: "bbbbbbbb-0000-4000-8000-000000000001", user_id: "user_123", recipient_id: MOM.id, name: "Le Creuset Dutch oven",
+  description: "5.5 qt, Flame", photo_url: null, product_link: "https://www.example.com/dutch-oven", price: 419.95,
+  status: "planned", wishlist_item_id: IDS.dutchOven, from_list: true, occasion_id: null, season_year: 2026,
+  notes: null, is_archived: false, created_at: "2026-11-10T09:00:00.000000+00:00", updated_at: "2026-11-10T09:00:00.000000+00:00",
+  ...over,
 });
 
 const MARK_COLUMNS = ["purchased", "purchased_at", "out_of_stock_marked_by", "out_of_stock_marked_at"];
@@ -126,7 +161,7 @@ describe("claimItem", () => {
 
     const result = await claimItem(ITEM_ID, CELEBRANT_ID, "birthday");
 
-    expect(result).toEqual({ data: { claimId: "claim-1" } });
+    expect(result).toEqual({ data: { claimId: "claim-1", gift: null } });
     expect(rpc).toHaveBeenNthCalledWith(
       1,
       "get_or_create_celebrated_occasion",
@@ -148,7 +183,7 @@ describe("claimItem", () => {
 
     const result = await claimItem(ITEM_ID, CELEBRANT_ID, null);
 
-    expect(result).toEqual({ data: { claimId: "claim-2" } });
+    expect(result).toEqual({ data: { claimId: "claim-2", gift: null } });
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith("claim_wishlist_item", {
       p_item_id: ITEM_ID,
@@ -235,6 +270,91 @@ describe("claimItem", () => {
     }
   });
 
+  describe("the claim's gift in the tracker", () => {
+    const claimed = () => rpc.mockResolvedValue({ data: "claim-3", error: null });
+
+    it("files the claimed item for its owner, with nobody picked, and answers where it is", async () => {
+      // What would make this fail: claiming without filing, filing under
+      // anyone but the item's owner, or leaving the gift out of the answer.
+      claimed();
+      giftStore = memoryGiftStore("user_123", { claims: [ovenClaim()], recipients: [MOM] });
+
+      const result = await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      const [gift] = giftStore.allGifts();
+      expect(gift).toMatchObject({
+        recipient_id: MOM.id, name: "Le Creuset Dutch oven", status: "planned", from_list: true,
+        wishlist_item_id: IDS.dutchOven,
+      });
+      expect(result).toEqual({
+        data: { claimId: "claim-3", gift: { giftId: gift.id, recipientId: MOM.id, recipientName: "Mom" } },
+      });
+      expect(createGiftStore).toHaveBeenCalledWith("user_123");
+    });
+
+    it("makes the owner a recipient when the tracker has none for them", async () => {
+      claimed();
+      giftStore = memoryGiftStore("user_123", { claims: [ovenClaim()] });
+
+      const result = await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      const [recipient] = giftStore.allRecipients();
+      expect(recipient).toMatchObject({ name: "Mom", person_id: "user_2momABC" });
+      expect(result).toMatchObject({ data: { gift: { recipientId: recipient.id, recipientName: "Mom" } } });
+    });
+
+    it("refreshes the tracker's pages once the gift is filed", async () => {
+      claimed();
+      giftStore = memoryGiftStore("user_123", { claims: [ovenClaim()], recipients: [MOM] });
+
+      await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      expect(revalidatePath).toHaveBeenCalledWith("/gift-tracker");
+      expect(revalidatePath).toHaveBeenCalledWith(`/gift-tracker/${MOM.id}`);
+    });
+
+    it("keeps the claim, and answers no gift, when the gift cannot be filed", async () => {
+      // What would make this fail: letting the filing's failure throw out of
+      // the action, or answering an error for a claim that stands.
+      claimed();
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      giftStore = memoryGiftStore("user_123", {
+        claims: [ovenClaim()], recipients: [MOM], failInsertGift: new Error("insertGift failed: 57014 timeout"),
+      });
+
+      const result = await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      expect(result).toEqual({ data: { claimId: "claim-3", gift: null } });
+      expect(giftStore.allGifts()).toEqual([]);
+      expect(logged).toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
+    it("keeps the claim, and answers no gift, when the tracker cannot be reached at all", async () => {
+      claimed();
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      createGiftStore.mockRejectedValue(new Error("no client"));
+
+      const result = await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      expect(result).toEqual({ data: { claimId: "claim-3", gift: null } });
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
+    it("never reaches the tracker for a claim the database refused", async () => {
+      rpc.mockResolvedValue({ data: null, error: { code: "22023", message: "somebody has already claimed that item" } });
+      giftStore = memoryGiftStore("user_123", { claims: [ovenClaim()], recipients: [MOM] });
+
+      const result = await claimItem(IDS.dutchOven, "user_2momABC", null);
+
+      expect(result).toEqual({ error: "somebody has already claimed that item" });
+      expect(createGiftStore).not.toHaveBeenCalled();
+      expect(giftStore.allGifts()).toEqual([]);
+    });
+  });
+
   it("returns Not authenticated when signed out, without calling any RPC", async () => {
     // What would make this fail: calling either RPC before checking
     // getUserId()'s result. What this does NOT catch: a signed-out call
@@ -246,6 +366,7 @@ describe("claimItem", () => {
 
     expect(result).toEqual({ error: "Not authenticated" });
     expect(rpc).not.toHaveBeenCalled();
+    expect(createGiftStore).not.toHaveBeenCalled();
   });
 });
 
@@ -286,6 +407,68 @@ describe("releaseClaim", () => {
     });
   });
 
+  describe("the released claim's gift in the tracker", () => {
+    it("removes the item's gift while it is still at the first step", async () => {
+      // What would make this fail: releasing without touching the tracker,
+      // so an item nobody holds any more stays in it as a planned gift.
+      rpc.mockResolvedValue({ data: true, error: null });
+      giftStore = memoryGiftStore("user_123", { gifts: [ovenGift()], recipients: [MOM] });
+
+      const result = await releaseClaim(IDS.dutchOven);
+
+      expect(result).toEqual({ ok: true });
+      expect(giftStore.allGifts()).toEqual([]);
+      expect(revalidatePath).toHaveBeenCalledWith("/gift-tracker");
+    });
+
+    it("keeps a gift that has moved on from the first step", async () => {
+      rpc.mockResolvedValue({ data: true, error: null });
+      giftStore = memoryGiftStore("user_123", { gifts: [ovenGift({ status: "ordered" })], recipients: [MOM] });
+
+      const result = await releaseClaim(IDS.dutchOven);
+
+      expect(result).toEqual({ ok: true });
+      expect(giftStore.allGifts()).toHaveLength(1);
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("leaves the caller's other gifts alone", async () => {
+      rpc.mockResolvedValue({ data: true, error: null });
+      const other = ovenGift({ id: "bbbbbbbb-0000-4000-8000-000000000002", name: "Kettle", wishlist_item_id: IDS.scarf });
+      giftStore = memoryGiftStore("user_123", { gifts: [ovenGift(), other], recipients: [MOM] });
+
+      await releaseClaim(IDS.dutchOven);
+
+      expect(giftStore.allGifts().map((g) => g.id)).toEqual(["bbbbbbbb-0000-4000-8000-000000000002"]);
+    });
+
+    it("still answers the release when the gift cannot be removed", async () => {
+      // What would make this fail: letting the tracker's failure turn a
+      // release that happened into an error.
+      rpc.mockResolvedValue({ data: true, error: null });
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      createGiftStore.mockRejectedValue(new Error("no client"));
+
+      const result = await releaseClaim(IDS.dutchOven);
+
+      expect(result).toEqual({ ok: true });
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
+    it("never reaches the tracker when the release itself failed", async () => {
+      rpc.mockResolvedValue({ data: null, error: { code: "28000", message: "not authenticated" } });
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      giftStore = memoryGiftStore("user_123", { gifts: [ovenGift()], recipients: [MOM] });
+
+      await releaseClaim(IDS.dutchOven);
+
+      expect(createGiftStore).not.toHaveBeenCalled();
+      expect(giftStore.allGifts()).toHaveLength(1);
+      logged.mockRestore();
+    });
+  });
+
   it("returns Not authenticated when signed out, without calling the RPC", async () => {
     getUserId.mockResolvedValue(null);
 
@@ -293,6 +476,7 @@ describe("releaseClaim", () => {
 
     expect(result).toEqual({ error: "Not authenticated" });
     expect(rpc).not.toHaveBeenCalled();
+    expect(createGiftStore).not.toHaveBeenCalled();
   });
 });
 

@@ -1,8 +1,16 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getUserId } from "@/lib/auth/require-auth";
 import { isClaimActive, todayISO } from "@/lib/claims/active";
+import {
+  dropClaimedGift,
+  fileClaimedItem,
+  type ClaimedGift,
+} from "@/lib/gift-tracking/claimed-gift";
+import { createGiftStore } from "@/lib/mobile/gift-store-live";
+import { isClaimDataError } from "@/lib/mobile/reconcile";
 import { readVisibleMarks } from "@/lib/wishlist/marks";
 
 /**
@@ -32,13 +40,74 @@ import { readVisibleMarks } from "@/lib/wishlist/marks";
  * "somebody has already claimed that item", "no visible % for that person").
  * Those are passed straight through instead of being replaced by a generic
  * string; only a non-22023 error is swapped for one and logged.
+ *
+ * A claim and its tracked gift are one thing, here as in the app: claimItem
+ * files the claimed item in the caller's gift tracker for the item's owner,
+ * and releaseClaim takes it out again while it is still at the first step.
+ * Both go through lib/gift-tracking/claimed-gift.ts, which uses the app's own
+ * filing (lib/mobile/reconcile.ts), so it makes no difference which of the two
+ * a claim was made in. Nobody is asked who the gift is for.
  */
+
+/** What a failure in the tracker is logged as: an id and a code for one claim's own data, the error for a fault. */
+function logTrackerFailure(what: string, itemId: string, e: unknown): void {
+  if (isClaimDataError(e)) {
+    console.error(`${what}: item ${itemId}: ${e.code}`);
+    return;
+  }
+  console.error(`${what}: item ${itemId}:`, e);
+}
+
+/**
+ * The gift for a claim that was just made, or null when it could not be filed.
+ *
+ * Never throws. On the site the claim is what the other shoppers see, so it
+ * stands whether or not its gift was filed; the app files a claim that has no
+ * gift the next time it shows gifts (reconcileGifts).
+ */
+async function fileGiftForClaim(
+  userId: string,
+  itemId: string
+): Promise<ClaimedGift | null> {
+  try {
+    const store = await createGiftStore(userId);
+    const gift = await fileClaimedItem(store, itemId, todayISO());
+    if (gift) {
+      revalidatePath("/gift-tracker");
+      revalidatePath(`/gift-tracker/${gift.recipientId}`);
+    }
+    return gift;
+  } catch (e) {
+    logTrackerFailure("claimItem: the claim stands but its gift was not filed", itemId, e);
+    return null;
+  }
+}
+
+/**
+ * After a release: the item's gift leaves the tracker while it is still at
+ * the first step. Never throws; a gift left behind can be removed by hand.
+ */
+async function dropGiftForReleasedClaim(
+  userId: string,
+  itemId: string
+): Promise<void> {
+  try {
+    const store = await createGiftStore(userId);
+    if (await dropClaimedGift(store, itemId)) {
+      revalidatePath("/gift-tracker");
+    }
+  } catch (e) {
+    logTrackerFailure("releaseClaim: the claim was released but its gift was not removed", itemId, e);
+  }
+}
 
 export async function claimItem(
   itemId: string,
   celebrantId: string,
   kind: "birthday" | "anniversary" | null
-): Promise<{ data: { claimId: string } } | { error: string }> {
+): Promise<
+  { data: { claimId: string; gift: ClaimedGift | null } } | { error: string }
+> {
   const userId = await getUserId();
   if (!userId) {
     return { error: "Not authenticated" };
@@ -99,7 +168,11 @@ export async function claimItem(
     return { error: "Failed to claim this item. Please try again." };
   }
 
-  return { data: { claimId } };
+  // The claim stands. Its gift is filed for the item's owner; `gift` is null
+  // when that could not be done, and the claim is kept all the same.
+  const gift = await fileGiftForClaim(userId, itemId);
+
+  return { data: { claimId, gift } };
 }
 
 /**
@@ -107,6 +180,11 @@ export async function claimItem(
  * (not an error) when there was nothing of the caller's left to release --
  * an unclaim that finds nothing is not exceptional, so { ok: false } is the
  * right shape, not { error }.
+ *
+ * Either way the item's gift then leaves the caller's tracker, while it is
+ * still at the first step; one that has moved on is kept. The app's own
+ * release (lib/mobile/claim-live.ts) calls this and then looks for the gift
+ * itself, which by then is gone.
  */
 export async function releaseClaim(
   itemId: string
@@ -126,6 +204,8 @@ export async function releaseClaim(
     console.error("releaseClaim: release_wishlist_claim failed", error);
     return { error: "Failed to release this claim. Please try again." };
   }
+
+  await dropGiftForReleasedClaim(userId, itemId);
 
   return { ok: data === true };
 }
