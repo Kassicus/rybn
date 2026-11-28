@@ -3,7 +3,7 @@ import type { ClaimRow, RecipientRow, StoredGift } from "@/lib/mobile/gifts";
 import { memoryGiftStore } from "@/lib/mobile/test-gift-store";
 import { oven } from "@/lib/mobile/test-shopping-mocks";
 import { IDS, SAM, TODAY, world } from "@/lib/mobile/test-shopping";
-import { dropClaimedGift, fileClaimedItem } from "./claimed-gift";
+import { dropClaimedGift, fileClaimedItem, isGiftStillClaimed } from "./claimed-gift";
 
 /**
  * What the site does with the tracker when an item is claimed or unclaimed. The filing itself is the app's
@@ -120,5 +120,50 @@ describe("dropClaimedGift", () => {
     const s = seeded({ gifts: [filedOven({ wishlist_item_id: null, from_list: false })] });
     expect(await dropClaimedGift(s, IDS.dutchOven)).toBe(false);
     expect(s.allGifts().some((g) => g.id === "bbbbbbbb-0000-4000-8000-000000000001")).toBe(true);
+  });
+});
+
+describe("isGiftStillClaimed", () => {
+  const GIFT = "bbbbbbbb-0000-4000-8000-000000000001";
+
+  it("is true for a gift whose item the caller holds a claim on and can see", async () => {
+    const s = seeded({ claims: [oven()], gifts: [filedOven()] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(true);
+  });
+
+  it.each(["planned", "ordered", "arrived", "wrapped", "given"] as const)("is true at %s too, while the claim is held", async (status) => {
+    const s = seeded({ claims: [oven()], gifts: [filedOven({ status })] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(true);
+  });
+
+  it("is false once the claim has been given up", async () => {
+    const s = seeded({ gifts: [filedOven()] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(false);
+  });
+
+  it("is false for a claim whose occasion has passed", async () => {
+    const s = seeded({ claims: [oven({ occasionDate: "2026-11-01" })], gifts: [filedOven()] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(false);
+  });
+
+  it("is false when the caller can no longer see the item, which has nowhere to be unclaimed from", async () => {
+    const s = seeded({ claims: [{ ...oven(), item: null, owner: null }], gifts: [filedOven()] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(false);
+  });
+
+  it("is false for a hand-added gift, whatever it is called", async () => {
+    const s = seeded({ claims: [oven()], gifts: [filedOven({ wishlist_item_id: null, from_list: false })] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(false);
+  });
+
+  it("is false for a gift that is not the caller's, or is not there", async () => {
+    const s = seeded({ claims: [oven()] });
+    expect(await isGiftStillClaimed(s, GIFT, TODAY)).toBe(false);
+  });
+
+  it("writes nothing", async () => {
+    const s = seeded({ claims: [oven()], gifts: [filedOven()] });
+    await isGiftStillClaimed(s, GIFT, TODAY);
+    expect(s.writes).toEqual([]);
   });
 });

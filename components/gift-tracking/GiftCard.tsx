@@ -41,6 +41,8 @@ export function GiftCard({
   const [showMenu, setShowMenu] = useState(false);
   const [showStatusDropdown, setShowStatusDropdown] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  // Why a delete was refused, in the server's own sentence: a gift whose item is still claimed is one.
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, openAbove: false });
   const statusBadgeRef = useRef<HTMLDivElement>(null);
 
@@ -72,7 +74,15 @@ export function GiftCard({
   const handleDelete = async () => {
     if (!confirm("Are you sure you want to delete this gift?")) return;
     setIsDeleting(true);
-    await deleteGift(gift.id);
+    setDeleteError(null);
+    const result = await deleteGift(gift.id);
+    if ("error" in result && result.error) {
+      // Still here: shown as it was, with the reason, and not reported gone.
+      setDeleteError(result.error);
+      setIsDeleting(false);
+      setShowMenu(false);
+      return;
+    }
     onDelete?.();
   };
 
@@ -149,6 +159,12 @@ export function GiftCard({
           {gift.description && (
             <Text variant="secondary" size="sm" className="line-clamp-1 mt-1">
               {gift.description}
+            </Text>
+          )}
+
+          {deleteError && (
+            <Text variant="error" size="sm" role="alert" className="mt-1">
+              {deleteError}
             </Text>
           )}
 

@@ -27,6 +27,21 @@ export async function fileClaimedItem(store: GiftStore, itemId: string, today: s
 }
 
 /**
+ * Whether one of the caller's gifts is still claimed: it is for an item they hold a claim on and can still see.
+ *
+ * The site does not delete such a gift by hand. Opening the tracker files every such claim (bringTrackerUpToDate), so
+ * a deleted one would only come back; unclaiming the item is how it leaves. A gift whose item the caller can no longer
+ * see is not filed again and has nowhere on the site to be unclaimed from, so it is not counted and may be deleted.
+ */
+export async function isGiftStillClaimed(store: GiftStore, giftId: string, today: string): Promise<boolean> {
+  const gift = (await store.gifts()).find((g) => g.id === giftId);
+  if (!gift || gift.wishlist_item_id === null) return false;
+  const itemId = gift.wishlist_item_id;
+  const claim = (await store.activeClaims()).find((c) => c.itemId === itemId);
+  return claim !== undefined && claim.item !== null && heldItemIds([claim], today).has(itemId);
+}
+
+/**
  * After the caller gave up their claim on an item: its gift leaves the tracker too, while it is still at the first
  * step. A gift that has moved on (ordered or later) is kept, as the app keeps it: it is being followed, and can be
  * removed by hand. Answers whether a gift was removed.
