@@ -25,8 +25,8 @@ export async function addGroupDateAnswer(rawGroupId: string, raw: unknown): Prom
   // Someone not in the group is told it is not there, as GET /groups/{id} tells them, and nothing is added.
   const groupName = await groupNameOf(groupId);
   if (groupName === null) return mobileError("not_found");
-  // The group is the path's; only the name and the date come from the body.
-  const result = await createGroupDate({ groupId, name: parsed.name, occasionDate: parsed.date });
+  // The group is the path's; only the name, the date and who it is for come from the body. Left out or null is for everyone.
+  const result = await createGroupDate({ groupId, name: parsed.name, occasionDate: parsed.date, forIds: parsed.forIds });
   const failed = actionAnswer(result, "createGroupDate", GROUP_DATE_ROUTE_ANSWERS.add);
   if (failed) return failed;
   const { id } = (result as { data: { id: string } }).data;
@@ -48,7 +48,13 @@ export async function saveGroupDateAnswer(
   // A date of another group is not this one's to change through this path, and nothing is written.
   const date = await dateInGroup(dateId, groupId);
   if (date === null) return mobileError("not_found");
-  const result = await updateGroupDate(date.id, { name: parsed.name, occasionDate: parsed.date });
+  // A request with no `for` (builds 7 and 8) reaches the action with no forIds at all, so who the date is for stays as
+  // it was; null is only ever sent when the body said so.
+  const result = await updateGroupDate(date.id, {
+    name: parsed.name,
+    occasionDate: parsed.date,
+    ...(parsed.forIds === undefined ? {} : { forIds: parsed.forIds }),
+  });
   const failed = actionAnswer(result, "updateGroupDate", GROUP_DATE_ROUTE_ANSWERS.save);
   if (failed) return failed;
   return { occasion: groupDateOccasion(date.id, parsed.name, parsed.date, { id: groupId, name: groupName }) };

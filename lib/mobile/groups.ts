@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GROUP_RULES, GROUP_SENTENCES } from "@/lib/groups/sentences";
 import { GROUP_DATE_RULES, GROUP_DATE_SENTENCES } from "@/lib/occasions/sentences";
 import { createGroupSchema } from "@/lib/schemas/groups";
+import { groupDateForList } from "@/lib/schemas/occasions";
 import { tidyGroupText } from "@/lib/utils/groups";
 import type { GroupType } from "@/types/privacy";
 import type { ActionAnswers } from "./action-response";
@@ -41,7 +42,13 @@ export const GROUP_ROUTE_ANSWERS = {
   delete: { refusals: [GROUP_SENTENCES.onlyOwnerDeletes] },
 } as const satisfies Record<string, ActionAnswers>;
 
-const DATE_REFUSALS = [GROUP_DATE_RULES.name, GROUP_DATE_RULES.nameTooLong, GROUP_DATE_RULES.date] as const;
+const DATE_REFUSALS = [
+  GROUP_DATE_RULES.name,
+  GROUP_DATE_RULES.nameTooLong,
+  GROUP_DATE_RULES.date,
+  GROUP_DATE_RULES.chooseWho,
+  GROUP_DATE_RULES.notInGroup,
+] as const;
 
 /**
  * As GROUP_ROUTE_ANSWERS, for the group date routes and the actions they call (lib/actions/occasions.ts), whose
@@ -160,14 +167,23 @@ export function invitationAnswer(result: { emailSent: boolean; isResend: boolean
  * A group date's name and date as the app sent them: createGroupDate and updateGroupDate tidy the name (tidyGroupText)
  * and check both (GROUP_DATE_RULES). A body that is not an object is refused with the plain sentence, one whose name or date is
  * not text with the action's sentence for it, and one whose name is longer than 2000 UTF-16 code units, before any
- * tidying, with the name's too-long sentence, all before the action. Nothing else in the body is read.
+ * tidying, with the name's too-long sentence, all before the action. The one other key read is `for`, who the date is for: see below.
  */
-export function parseGroupDateBody(raw: unknown): { ok: true; name: string; date: string } | { ok: false; message: string } {
+export function parseGroupDateBody(
+  raw: unknown,
+): { ok: true; name: string; date: string; forIds: string[] | null | undefined } | { ok: false; message: string } {
   if (!isRecord(raw)) return { ok: false, message: RULES.request };
   if (typeof raw.name !== "string") return { ok: false, message: GROUP_DATE_RULES.name };
   if (tooLong(raw.name)) return { ok: false, message: GROUP_DATE_RULES.nameTooLong };
   if (typeof raw.date !== "string") return { ok: false, message: GROUP_DATE_RULES.date };
-  return { ok: true, name: raw.name, date: raw.date };
+  // `for` left out has no such key in the body (undefined: an add is for everyone, a save leaves who it is for as it
+  // was); `for: null` is a key that is present (for everyone); anything else is the list, checked here by the website's
+  // own piece of the schema so that a refusal is answered before any action is called.
+  if (!Object.hasOwn(raw, "for")) return { ok: true, name: raw.name, date: raw.date, forIds: undefined };
+  if (raw.for === null) return { ok: true, name: raw.name, date: raw.date, forIds: null };
+  const list = groupDateForList.safeParse(raw.for);
+  if (!list.success) return { ok: false, message: list.error.issues[0].message };
+  return { ok: true, name: raw.name, date: raw.date, forIds: list.data };
 }
 
 /**
