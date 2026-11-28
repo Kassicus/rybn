@@ -9,9 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Heading, Text } from "@/components/ui/text";
 import { createGroupDate } from "@/lib/actions/occasions";
 import { GROUP_DATE_RULES } from "@/lib/occasions/sentences";
+import { DateAudienceField, type DateAudienceMember } from "./DateAudienceField";
 
 interface NewGroupDateButtonProps {
   groupId: string;
+  /** Every member of the group, to choose who the date is for. */
+  members: DateAudienceMember[];
 }
 
 /**
@@ -25,11 +28,13 @@ interface NewGroupDateButtonProps {
  * router to re-fetch the now-invalidated RSC payload, the same pairing
  * app/(dashboard)/wishlist/add/page.tsx uses after createWishlistItem.
  */
-export function NewGroupDateButton({ groupId }: NewGroupDateButtonProps) {
+export function NewGroupDateButton({ groupId, members }: NewGroupDateButtonProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [name, setName] = useState("");
   const [occasionDate, setOccasionDate] = useState("");
+  // A new date is for everyone unless its maker chooses people.
+  const [forIds, setForIds] = useState<string[] | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +42,7 @@ export function NewGroupDateButton({ groupId }: NewGroupDateButtonProps) {
     setIsOpen(false);
     setName("");
     setOccasionDate("");
+    setForIds(null);
     setError(null);
   };
 
@@ -49,11 +55,16 @@ export function NewGroupDateButton({ groupId }: NewGroupDateButtonProps) {
       setError("Pick a date");
       return;
     }
+    if (forIds !== null && forIds.length === 0) {
+      setError(GROUP_DATE_RULES.chooseWho);
+      return;
+    }
 
     setIsLoading(true);
     setError(null);
 
-    const result = await createGroupDate({ groupId, name, occasionDate });
+    // Always says who the date is for: null for everyone, else the people ticked.
+    const result = await createGroupDate({ groupId, name, occasionDate, forIds });
 
     setIsLoading(false);
 
@@ -134,6 +145,13 @@ export function NewGroupDateButton({ groupId }: NewGroupDateButtonProps) {
               className="mt-1"
             />
           </div>
+
+          <DateAudienceField
+            members={members}
+            value={forIds}
+            onChange={setForIds}
+            disabled={isLoading}
+          />
 
           <div className="flex gap-3">
             <Button variant="secondary" onClick={close} className="flex-1">

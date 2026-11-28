@@ -9,11 +9,24 @@ import { Label } from "@/components/ui/label";
 import { Heading, Text } from "@/components/ui/text";
 import { updateGroupDate, deleteGroupDate } from "@/lib/actions/occasions";
 import { GROUP_DATE_RULES } from "@/lib/occasions/sentences";
+import { DateAudienceField, type DateAudienceMember } from "./DateAudienceField";
 
 interface GroupDateActionsProps {
   occasionId: string;
   name: string;
   occasionDate: string;
+  /** Who the date is for: null for everyone, else the ids of its chosen people (empty when every one has gone). */
+  forIds: string[] | null;
+  /** Every member of the date's group, to choose who it is for. */
+  members: DateAudienceMember[];
+}
+
+/** Everyone both times, or the same people both times in any order. */
+function sameChoice(a: string[] | null, b: string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 /**
@@ -41,11 +54,19 @@ export function GroupDateActions({
   occasionId,
   name,
   occasionDate,
+  forIds,
+  members,
 }: GroupDateActionsProps) {
   const router = useRouter();
   const [mode, setMode] = useState<"closed" | "edit" | "delete">("closed");
   const [editName, setEditName] = useState(name);
   const [editDate, setEditDate] = useState(occasionDate);
+  const [editFor, setEditFor] = useState<string[] | null>(forIds);
+  // Who the date was for when the dialog opened. The choice is sent only when
+  // it differs from this, so a dialog left open while someone else changes
+  // the date's people, then saved with only the name changed, leaves their
+  // change as it is.
+  const [openedFor, setOpenedFor] = useState<string[] | null>(forIds);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +76,8 @@ export function GroupDateActions({
   const openEdit = () => {
     setEditName(name);
     setEditDate(occasionDate);
+    setEditFor(forIds);
+    setOpenedFor(forIds);
     setError(null);
     setMode("edit");
   };
@@ -78,13 +101,20 @@ export function GroupDateActions({
       setError("Pick a date");
       return;
     }
+    const forChanged = !sameChoice(editFor, openedFor);
+    if (forChanged && editFor !== null && editFor.length === 0) {
+      setError(GROUP_DATE_RULES.chooseWho);
+      return;
+    }
 
     setIsLoading(true);
     setError(null);
 
+    // Left out, the save leaves who the date is for as it is.
     const result = await updateGroupDate(occasionId, {
       name: editName,
       occasionDate: editDate,
+      ...(forChanged ? { forIds: editFor } : {}),
     });
 
     setIsLoading(false);
@@ -187,6 +217,13 @@ export function GroupDateActions({
                   className="mt-1"
                 />
               </div>
+
+              <DateAudienceField
+                members={members}
+                value={editFor}
+                onChange={setEditFor}
+                disabled={isLoading}
+              />
 
               <div className="flex gap-3">
                 <Button variant="secondary" onClick={close} className="flex-1">

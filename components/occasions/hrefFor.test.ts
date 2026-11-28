@@ -76,3 +76,47 @@ describe("hrefFor", () => {
     );
   });
 });
+
+describe("hrefFor, a group's date for chosen people", () => {
+  const DAD = "user_2dadABC";
+  const MOM = "user_2momABC";
+  const dad = { id: DAD, username: "luis", displayName: "Dad" };
+  const mom = { id: MOM, username: "maria", displayName: "Mom" };
+  const gran = { id: "user_2grnABC", username: "gran", displayName: "Gran" };
+  const GROUP = "/groups/group-1";
+
+  const date = (forPeople: UpcomingOccasion["forPeople"]) =>
+    occasion({
+      kind: "group_date",
+      name: "Dad's Birthday",
+      groupId: "group-1",
+      groupName: "Rivera Family",
+      celebrantId: null,
+      celebrantUsername: null,
+      celebrantDisplayName: null,
+      partnerId: null,
+      partnerUsername: null,
+      partnerDisplayName: null,
+      forPeople,
+    });
+
+  it("sends a giver to the list of the one person it is for", () => {
+    expect(hrefFor(date([dad]), MOM)).toBe(`/wishlist/user/${DAD}`);
+  });
+
+  it("sends the one person it is for to the group, not to their own list", () => {
+    expect(hrefFor(date([dad]), DAD)).toBe(GROUP);
+  });
+
+  it("sends a date for two people to the group, whether or not the viewer is one of them", () => {
+    expect([hrefFor(date([dad, gran]), MOM), hrefFor(date([gran, mom]), MOM)]).toEqual([GROUP, GROUP]);
+  });
+
+  it("sends a date for everyone, and one whose people have all gone, to the group", () => {
+    expect([hrefFor(date(null), MOM), hrefFor(date([]), MOM)]).toEqual([GROUP, GROUP]);
+  });
+
+  it("sends a render with no viewer to the one person's list", () => {
+    expect(hrefFor(date([dad]), null)).toBe(`/wishlist/user/${DAD}`);
+  });
+});
