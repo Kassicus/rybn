@@ -79,7 +79,7 @@ alter table public.occasions
   add constraint occasions_id_group_key unique (id, group_id);
 
 comment on column public.occasions.for_chosen_people is
-  'Whether a group_date is for chosen people (true) or for everyone in its group (false, the default). Who they are is in occasion_people; the mark stays true when every chosen person has gone. Only a group_date can be true (occasions_chosen_people_group_date). Written by set_group_date_people(). Added by 20261127000000_dates_for_people.sql.';
+  'Whether a group_date is for chosen people (true) or for everyone in its group (false, the default). Who they are is in occasion_people; the mark stays true when every chosen person has gone. Only a group_date can be true (occasions_chosen_people_group_date). Set by add_group_date() when a date is added and by set_group_date_people() after. Added by 20261127000000_dates_for_people.sql.';
 
 
 -- -----------------------------------------------------------------------------

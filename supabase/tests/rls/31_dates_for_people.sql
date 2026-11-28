@@ -32,7 +32,12 @@
 --      set_group_date_people's definition holds no block comment and no
 --      handler, takes the caller from requesting_user_id(), and refuses a
 --      signed-out call with 28000 directly under its condition, before it
---      locks the date's row and before its first write.
+--      locks the date's row and before its first write. Its shape is
+--      counted: exactly three writes, in any spelling, which are its update
+--      of occasions, its delete from occasion_people and its insert into
+--      occasion_people, each once; exactly four raise exception and four
+--      then (its four refusals and the if ... then above each); and no
+--      schema-qualified name of occasions or occasion_people.
 --   4. Who may choose (assertions 5-7). The maker sets two people: the mark
 --      is true and exactly those two rows exist, each in the date's group.
 --      The owner, an admin of the group, sets one person: exactly that row
@@ -85,14 +90,15 @@
 -- its message and errcode on a line of its own, directly under every line of
 -- the condition that guards it, whole and in order, with no block comment
 -- and no handler anywhere in the definition, and in the order that keeps a
--- refusal ahead of every write. That a refusal changes nothing (no date
--- added, the name unchanged) follows from add_group_date and
--- save_group_date each writing first and calling set_group_date_people
--- after, in one function with no handler of its own: a raise there undoes
--- their own write. Everything that raises nothing runs live: every success
--- path, the duplicate, the null clear, the returns of null, the reads and
--- the cascades, and a check before each refusal that the person it is about
--- is who it says.
+-- refusal ahead of every write; and the definition's writes, raises and
+-- branches are counted, so none can be added unseen. That a refusal
+-- changes nothing (no date added, the name unchanged) follows from
+-- add_group_date and save_group_date each writing first and calling
+-- set_group_date_people after, in one function with no handler of its own:
+-- a raise there undoes their own write. Everything that raises nothing runs
+-- live: every success path, the duplicate, the null clear, the returns of
+-- null, the reads and the cascades, and a check before each refusal that
+-- the person it is about is who it says.
 --
 -- Convention: see 00_harness_smoke.sql. Fixtures are written as the
 -- connecting (RLS-bypassing) role. Each person is signed in as the website
@@ -160,6 +166,10 @@ declare
   v_pos_call        int;
   v_pos_update      int;
   v_pos_none        int;
+  v_set_writes      int;
+  v_set_raises      int;
+  v_set_thens       int;
+  v_set_qualified   int;
   -- A block-comment opener, built so this file holds none itself.
   v_block_open      text := '/' || '*';
 begin
@@ -198,7 +208,7 @@ begin
 
   -- Where each refusal and the first write of set_group_date_people sit.
   -- The first write is the earliest of its update, its delete and its
-  -- insert.
+  -- insert; assertion 4 holds that these three are its only writes.
   v_pos_28000 := position('raise exception ''not authenticated'' using errcode = ''28000'';' in v_set_def);
   v_pos_lock := position('for no key update;' in v_set_def);
   v_pos_42501 := position('raise exception ''that date is not yours to change'' using errcode = ''42501'';' in v_set_def);
@@ -207,6 +217,22 @@ begin
   v_pos_write := least(position('update occasions' in v_set_def),
                        position('delete from occasion_people' in v_set_def),
                        position('insert into occasion_people' in v_set_def));
+
+  -- The shape of set_group_date_people, counted over its whole deployed
+  -- definition in any case. Writes: each update, delete from and insert
+  -- into, wherever it sits on its line and however its table is spelled;
+  -- an update counts only with a name after it, so the row lock's
+  -- `for no key update;` is not one. Then: each if, elsif or case branch
+  -- needs one. Qualified names: occasions or occasion_people written with
+  -- their schema, quoted or not. Assertion 4 holds the four numbers.
+  select count(*) into v_set_writes
+    from regexp_matches(v_set_def, '\m(update\s+[^\s;]|delete\s+from\M|insert\s+into\M)', 'gi');
+  select count(*) into v_set_raises
+    from regexp_matches(v_set_def, '\mraise\s+exception\M', 'gi');
+  select count(*) into v_set_thens
+    from regexp_matches(v_set_def, '\mthen\M', 'gi');
+  select count(*) into v_set_qualified
+    from regexp_matches(v_set_def, '\mpublic"?\s*\.\s*"?(occasions|occasion_people)\M', 'gi');
 
   ---------------------------------------------------------------------------
   -- Assertion 1: occasions.for_chosen_people is boolean, not null, default
@@ -359,7 +385,13 @@ begin
   -- block comment and no handler (no `exception` but in a raise), takes the
   -- caller from requesting_user_id(), and raises 28000 on the line directly
   -- under `if v_caller is null then`, before the lock on the date's row and
-  -- before its first write.
+  -- before its first write. Its shape, counted: exactly three writes, exactly
+  -- four raise exception (its four refusals), exactly four then (the if ...
+  -- then above each refusal), and no schema-qualified name of occasions or
+  -- occasion_people. Each of the three writes the reads below locate (update
+  -- occasions, delete from occasion_people, insert into occasion_people) is
+  -- present, so they are its only writes, each once, and no write or branch
+  -- can be added to it without changing a count.
   ---------------------------------------------------------------------------
   select array[s.prosecdef,
                coalesce('search_path=public' = any(s.proconfig), false),
@@ -403,6 +435,13 @@ begin
       position(v_block_open in v_set_def),
       position('exception' in replace(v_set_def, 'raise exception', '')),
       v_pos_28000, v_pos_lock, v_pos_write;
+  end if;
+
+  if v_set_writes <> 3 or v_set_raises <> 4 or v_set_thens <> 4
+     or v_set_qualified <> 0 then
+    raise exception
+      'GUARD FAIL: set_group_date_people''s definition holds % write(s), % raise exception(s), % then(s) and % schema-qualified name(s) of occasions or occasion_people; expected 3 (its update, delete and insert), 4 (its four refusals), 4 (the if ... then above each refusal) and 0',
+      v_set_writes, v_set_raises, v_set_thens, v_set_qualified;
   end if;
   v_checks := v_checks + 1;
 

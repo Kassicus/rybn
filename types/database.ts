@@ -682,8 +682,8 @@ export type Database = {
           // in its group (false, the default); who they are is in
           // occasion_people below. It stays true when every chosen person
           // has gone. Only a group_date can be true
-          // (occasions_chosen_people_group_date), and only
-          // set_group_date_people() writes it after a date is added
+          // (occasions_chosen_people_group_date). Set by add_group_date()
+          // when a date is added and by set_group_date_people() after
           // (20261127000000_dates_for_people.sql).
           for_chosen_people: boolean
         }
