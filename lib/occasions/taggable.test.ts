@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  chipOccasions,
   taggableOccasions,
   untaggedOccasions,
   resolveTagTarget,
@@ -184,10 +185,23 @@ describe("resolveTagTarget", () => {
   });
 });
 
+describe("chipOccasions", () => {
+  it("keeps what is offered and every group date, and drops another person's birthday or anniversary", () => {
+    const person = (id: string) => ({ id, username: null, displayName: null });
+    const mine = birthday();
+    const moms = birthday({ occasionId: "occ-moms", celebrantId: OTHER, celebrantDisplayName: "Mom" });
+    const theirs = birthday({ kind: "anniversary", occasionId: "occ-theirs", celebrantId: OTHER, partnerId: "user-3" });
+    const everyone = groupDate();
+    const notMe = groupDate({ occasionId: "occ-3", forPeople: [person(OTHER)] });
+    const nobody = groupDate({ occasionId: "occ-4", forPeople: [] });
+    expect(chipOccasions([mine, moms, theirs, everyone, notMe, nobody], USER)).toEqual([mine, everyone, notMe, nobody]);
+  });
+});
+
 describe("resolveTaggedChips", () => {
   it("resolves a tagged id to its label and date when the occasion is still available", () => {
     const mine = birthday({ occasionId: "occ-bday-2026", celebrantDisplayName: "Kason" });
-    expect(resolveTaggedChips(["occ-bday-2026"], [mine])).toEqual([
+    expect(resolveTaggedChips(["occ-bday-2026"], [mine], USER)).toEqual([
       { occasionId: "occ-bday-2026", label: "Kason's Birthday", dateLabel: "October 24th" },
     ]);
   });
@@ -195,7 +209,7 @@ describe("resolveTaggedChips", () => {
   it("falls back to a generic chip when the tagged occasion has aged out of availableOccasions", () => {
     // e.g. a past group_date, or a derived birthday now materialized under a
     // different id for next year -- see the doc comment in taggable.ts.
-    expect(resolveTaggedChips(["occ-stale"], [])).toEqual([
+    expect(resolveTaggedChips(["occ-stale"], [], USER)).toEqual([
       { occasionId: "occ-stale", label: "Past occasion", dateLabel: null },
     ]);
   });
@@ -203,7 +217,34 @@ describe("resolveTaggedChips", () => {
   it("preserves the order and count of taggedOccasionIds, including duplicates against one list", () => {
     const gd = groupDate({ occasionId: "occ-group-1" });
     const mine = birthday({ occasionId: "occ-bday-2026" });
-    const result = resolveTaggedChips(["occ-group-1", "occ-bday-2026"], [gd, mine]);
+    const result = resolveTaggedChips(["occ-group-1", "occ-bday-2026"], [gd, mine], USER);
     expect(result.map((r) => r.occasionId)).toEqual(["occ-group-1", "occ-bday-2026"]);
+  });
+
+  // Design §7.4: a tag already on an item stays until its owner takes it off, so its chip keeps its date's name.
+  it("names a chip by Dad's Birthday, a date for Dad, on Sam's and Mom's lists where it is not offered, and on Dad's", () => {
+    const w = world();
+    const chip = { occasionId: IDS.dadBirthday, label: "Dad's Birthday", dateLabel: "February 20th" };
+    expect(resolveTaggedChips([IDS.dadBirthday], w.upcoming, SAM)).toEqual([chip]);
+    expect(resolveTaggedChips([IDS.dadBirthday], w.upcoming, w.people.mom.id)).toEqual([chip]);
+    expect(resolveTaggedChips([IDS.dadBirthday], w.upcoming, w.people.dad.id)).toEqual([chip]);
+  });
+
+  it("names a chip by a group date whose chosen people have all gone", () => {
+    const gone = groupDate({ occasionId: "occ-gone", name: "Gran's 80th", forPeople: [] });
+    expect(resolveTaggedChips(["occ-gone"], [gone], USER)).toEqual([
+      { occasionId: "occ-gone", label: "Gran's 80th", dateLabel: "December 25th" },
+    ]);
+  });
+
+  it("never names a chip by another person's birthday or anniversary, whatever it is handed", () => {
+    const w = world();
+    const theirs = birthday({ kind: "anniversary", occasionId: "occ-theirs", celebrantId: OTHER, partnerId: "user-3" });
+    expect(resolveTaggedChips([IDS.momBirthday], w.upcoming, w.people.dad.id)).toEqual([
+      { occasionId: IDS.momBirthday, label: "Past occasion", dateLabel: null },
+    ]);
+    expect(resolveTaggedChips(["occ-theirs"], [theirs], USER)).toEqual([
+      { occasionId: "occ-theirs", label: "Past occasion", dateLabel: null },
+    ]);
   });
 });

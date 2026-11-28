@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * Follows the mocking pattern established in ./occasions.test.ts: mock
@@ -226,9 +226,30 @@ describe("tagItemForMyOccasion", () => {
 });
 
 describe("tagItemForGroupDate", () => {
-  it("verifies the occasion (id + kind = group_date, filtered through occasions' own SELECT policy) then inserts, without calling get_or_create_occasion", async () => {
+  const OTHER_ID = "user-id-2";
+  const UNTAGGABLE = "That occasion no longer exists, or is not yours to tag";
+
+  /** The lookup's row: a group date for everyone, or for these chosen people. */
+  const dateRow = (chosen: string[] | null) => ({
+    data: {
+      id: GROUP_OCCASION_ID,
+      for_chosen_people: chosen !== null,
+      occasion_people: (chosen ?? []).map((user_id) => ({ user_id })),
+    },
+    error: null,
+  });
+  const forEveryone = dateRow(null);
+
+  // Set by a test whose path logs, so its output stays quiet; put back after every test.
+  let logged: ReturnType<typeof vi.spyOn> | null = null;
+  afterEach(() => {
+    logged?.mockRestore();
+    logged = null;
+  });
+
+  it("verifies a date for everyone (id + kind = group_date, filtered through occasions' own SELECT policy) then inserts, without calling get_or_create_occasion", async () => {
     supabase = createSupabaseMock({
-      occasions: [{ data: { id: GROUP_OCCASION_ID }, error: null }],
+      occasions: [forEveryone],
       wishlist_item_occasions: [{ data: null, error: null }],
     });
 
@@ -242,6 +263,71 @@ describe("tagItemForGroupDate", () => {
       occasion_id: GROUP_OCCASION_ID,
     });
     expect(result).toEqual({ data: { occasionId: GROUP_OCCASION_ID } });
+  });
+
+  it("asks the lookup for the date's mark and its people", async () => {
+    supabase = createSupabaseMock({
+      occasions: [forEveryone],
+      wishlist_item_occasions: [{ data: null, error: null }],
+    });
+
+    await tagItemForGroupDate(ITEM_ID, GROUP_OCCASION_ID);
+
+    expect(selectSpy).toHaveBeenCalledWith(
+      "occasions",
+      "id, for_chosen_people, occasion_people ( user_id )"
+    );
+  });
+
+  it("tags an item for a date for chosen people that lists the caller", async () => {
+    supabase = createSupabaseMock({
+      occasions: [dateRow([OTHER_ID, USER_ID])],
+      wishlist_item_occasions: [{ data: null, error: null }],
+    });
+
+    const result = await tagItemForGroupDate(ITEM_ID, GROUP_OCCASION_ID);
+
+    expect(insertSpy).toHaveBeenCalledWith("wishlist_item_occasions", {
+      item_id: ITEM_ID,
+      occasion_id: GROUP_OCCASION_ID,
+    });
+    expect(result).toEqual({ data: { occasionId: GROUP_OCCASION_ID } });
+  });
+
+  it("refuses a date for chosen people that does not list the caller, without reaching the insert", async () => {
+    supabase = createSupabaseMock({
+      occasions: [dateRow([OTHER_ID])],
+    });
+
+    const result = await tagItemForGroupDate(ITEM_ID, GROUP_OCCASION_ID);
+
+    expect(result).toEqual({ error: UNTAGGABLE });
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a date for chosen people none of whom is still in the group, without reaching the insert", async () => {
+    supabase = createSupabaseMock({
+      occasions: [dateRow([])],
+    });
+
+    const result = await tagItemForGroupDate(ITEM_ID, GROUP_OCCASION_ID);
+
+    expect(result).toEqual({ error: UNTAGGABLE });
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it("answers the generic sentence, logging the error, when the lookup fails, without reaching the insert", async () => {
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = { code: "57014", message: "canceling statement due to statement timeout" };
+    supabase = createSupabaseMock({
+      occasions: [{ data: null, error: failure }],
+    });
+
+    const result = await tagItemForGroupDate(ITEM_ID, GROUP_OCCASION_ID);
+
+    expect(result).toEqual({ error: "Failed to tag this item. Please try again." });
+    expect(logged).toHaveBeenCalledWith("tagItemForGroupDate: occasion lookup failed", failure);
+    expect(insertSpy).not.toHaveBeenCalled();
   });
 
   /**
@@ -265,15 +351,13 @@ describe("tagItemForGroupDate", () => {
 
     const result = await tagItemForGroupDate(ITEM_ID, BIRTHDAY_OCCASION_ID);
 
-    expect(result).toEqual({
-      error: "That occasion no longer exists, or is not yours to tag",
-    });
+    expect(result).toEqual({ error: UNTAGGABLE });
     expect(insertSpy).not.toHaveBeenCalled();
   });
 
   it('maps a 42501 from the insert to "You can only tag your own items", after the occasion check passes', async () => {
     supabase = createSupabaseMock({
-      occasions: [{ data: { id: GROUP_OCCASION_ID }, error: null }],
+      occasions: [forEveryone],
       wishlist_item_occasions: [
         {
           data: null,
@@ -293,7 +377,7 @@ describe("tagItemForGroupDate", () => {
 
   it('maps a 23505 from the insert to "You\'ve already tagged this item for that occasion", after the occasion check passes', async () => {
     supabase = createSupabaseMock({
-      occasions: [{ data: { id: GROUP_OCCASION_ID }, error: null }],
+      occasions: [forEveryone],
       wishlist_item_occasions: [
         {
           data: null,

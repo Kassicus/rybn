@@ -177,6 +177,31 @@ describe("planTags", () => {
   });
 });
 
+// Design §7.4: a date for other people is not offered, and a tag already on an item stays until its owner takes it off.
+describe("a tag for a date that is no longer offered", () => {
+  const t = tagging();
+  const choices = tagChoices(t.upcoming, SAM);
+  const tagged = { [TAG_IDS.socks]: [IDS.dadBirthday] };   // Dad's Birthday, a date for Dad
+  const dadKey = `group_date:${IDS.dadBirthday}`;
+  const current = itemTags(tagged, choices, t.occasionRows.filter((r) => rowsToRead(tagged, choices).includes(r.id)),
+    new Map(), SAM).get(TAG_IDS.socks)!;
+  const xmas = choices.find((o) => occasionKey(o) === KEYS.xmas)!;
+  const planned = (plan: object) => ({ ok: true, plan });
+
+  it("is named Dad's Birthday, read from its row", () => {
+    expect(choices.map((o) => o.occasionId)).not.toContain(IDS.dadBirthday);
+    expect(rowsToRead(tagged, choices)).toEqual([IDS.dadBirthday]);
+    expect(current).toEqual([{ occasionId: IDS.dadBirthday, occasion: { key: dadKey, kind: "group_date",
+      title: "Dad's Birthday", date: "2027-02-20", group: { id: IDS.rivera, name: "Rivera Family" } } }]);
+  });
+  it("is kept when its key is sent back with a new one, and the new one is added", () =>
+    expect(planTags([dadKey, KEYS.xmas], current, choices)).toEqual(
+      planned({ add: [{ occasion: xmas, target: { via: "group", occasionId: IDS.xmas } }], remove: [] })));
+  it("is removed when its key is left out", () =>
+    expect(planTags([KEYS.xmas], current, choices)).toEqual(
+      planned({ add: [{ occasion: xmas, target: { via: "group", occasionId: IDS.xmas } }], remove: current })));
+});
+
 describe("utcSeconds", () => {
   it.each([
     ["2026-11-11T18:04:13.123456+00:00", "2026-11-11T18:04:13Z"],

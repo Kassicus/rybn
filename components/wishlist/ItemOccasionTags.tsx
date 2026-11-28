@@ -30,26 +30,28 @@ interface ItemOccasionTagsProps {
   /** Occasion ids this item is already tagged for. */
   taggedOccasionIds: string[];
   /**
-   * Occasions this OWNER may tag this item toward, BEFORE the
-   * caller's-own-occasions-only filter. The page today already pre-filters
-   * this through taggableOccasions() before handing it down -- but this
-   * component does NOT rely on that. It re-applies taggableOccasions(userId)
-   * to whatever it is given, immediately below, as its own defense: a doc
-   * comment was previously the only thing standing between a future second
-   * call site and the bug where picking a family member's derived birthday
-   * would silently tag the CALLER's own instead (see taggableOccasions()'s
-   * own doc comment in lib/occasions/taggable.ts for the full argument).
-   * Filtering twice is idempotent, so the page's existing filter is
-   * harmless, redundant work, not a conflict with this one.
+   * Occasions the OWNER can see. The page hands down chipOccasions() of its
+   * list -- the owner's own birthday and anniversary and every group date of
+   * their groups -- but this component does NOT rely on that. It decides
+   * from whatever it is given, immediately below: the add control offers
+   * taggableOccasions(userId) of it, and resolveTaggedChips() names a chip
+   * only by what chipOccasions(userId) admits. So a group date the owner can
+   * see keeps naming the chip of a tag already on the item, offered to them
+   * or not, and another person's derived birthday or anniversary never names
+   * a chip and is never offered: picking one would tag the CALLER's own
+   * instead (see taggableOccasions()'s own doc comment in
+   * lib/occasions/taggable.ts for the full argument). Filtering twice is
+   * idempotent, so the page's own filter is harmless, redundant work, not a
+   * conflict with this one.
    */
   availableOccasions: UpcomingOccasion[];
   /**
    * The caller's own id -- always the item's owner, since this component is
-   * only ever mounted on the owner's own list. Used ONLY to re-derive the
-   * safe subset of availableOccasions above; never sent anywhere or used for
-   * any permissions decision of this component's own (the RLS policies on
-   * wishlist_item_occasions are what actually decide whether a write is
-   * allowed, per this file's own header).
+   * only ever mounted on the owner's own list. Used ONLY to derive, from
+   * availableOccasions above, what is offered and what names a chip; never
+   * sent anywhere or used for any permissions decision of this component's
+   * own (the RLS policies on wishlist_item_occasions are what actually
+   * decide whether a write is allowed, per this file's own header).
    */
   userId: string;
 }
@@ -92,13 +94,13 @@ export function ItemOccasionTags({
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The invariant lives HERE now, not in a doc comment on the prop above --
+  // The invariant lives HERE, not in a doc comment on the prop above --
   // whatever availableOccasions the caller passes, only the caller's own
-  // birthday/anniversary plus visible group_dates ever reach the rest of
-  // this component.
+  // birthday/anniversary and the group dates they may tag toward are
+  // offered, and only those plus the other visible group dates name a chip.
   const taggableForOwner = taggableOccasions(availableOccasions, userId);
 
-  const chips = resolveTaggedChips(taggedOccasionIds, taggableForOwner);
+  const chips = resolveTaggedChips(taggedOccasionIds, availableOccasions, userId);
   const untagged = untaggedOccasions(taggableForOwner, taggedOccasionIds);
 
   const closeAdd = () => {

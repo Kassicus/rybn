@@ -4,7 +4,7 @@ import { getUpcomingOccasions } from "@/lib/actions/occasions";
 import { getTagsForItems } from "@/lib/actions/item-occasions";
 import { occasionFor } from "@/lib/occasions/celebrant";
 import { daysUntil } from "@/lib/occasions/display";
-import { taggableOccasions } from "@/lib/occasions/taggable";
+import { chipOccasions } from "@/lib/occasions/taggable";
 import { RelativeWhen } from "@/components/occasions/RelativeWhen";
 import { whenLabel } from "@/components/occasions/whenLabel";
 import { formatMonthDay } from "@/lib/utils/dates";
@@ -26,7 +26,7 @@ export default async function WishlistPage() {
   const { data: items, error } = await getMyWishlist();
 
   // Checked before either getUpcomingOccasions() call below (and before
-  // taggableOccasions() filters their result): both calls are discarded
+  // chipOccasions() filters their result): both calls are discarded
   // decoration for a list that failed to load, so a failed getMyWishlist()
   // must not pay for two RPC round trips it will never render.
   if (error) {
@@ -72,8 +72,14 @@ export default async function WishlistPage() {
   // resolves to the NEXT occurrence, at most 365 days out) -- see
   // taggableOccasions()'s own doc comment for why this raw list is further
   // filtered before anything renders it as a tag target.
+  //
+  // What the cards are handed is chipOccasions() of it: the viewer's own
+  // birthday and anniversary and every group date of their groups, offered
+  // to them or not, so the chip of a tag already on an item keeps its date's
+  // name. ItemOccasionTags decides for itself, from that list, what its add
+  // control offers (taggableOccasions()) and what names a chip.
   const { data: occasionsForTagging = [] } = await getUpcomingOccasions(365);
-  const taggableForItem = taggableOccasions(occasionsForTagging, userId);
+  const occasionsForTags = chipOccasions(occasionsForTagging, userId);
 
   // item id -> occasion ids this item is tagged for. getTagsForItems reads
   // wishlist_item_occasions, a table with no claim columns at all -- see
@@ -169,7 +175,7 @@ export default async function WishlistPage() {
               isOwnWishlist={true}
               currentUserId={userId}
               taggedOccasionIds={tagsByItemId[item.id] ?? []}
-              availableOccasions={taggableForItem}
+              availableOccasions={occasionsForTags}
             />
           ))}
         </div>
