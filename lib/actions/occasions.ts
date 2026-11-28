@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getUserId } from "@/lib/auth/require-auth";
 import { GROUP_SENTENCES } from "@/lib/groups/sentences";
 import { GROUP_DATE_SENTENCES } from "@/lib/occasions/sentences";
-import { groupDateSchema } from "@/lib/schemas/occasions";
+import { GROUP_DATE_RULES, groupDateSchema } from "@/lib/schemas/occasions";
 import { personName } from "@/lib/occasions/audience";
 import type { OccasionPerson, UpcomingOccasion } from "@/lib/occasions/display";
 import { inChunks } from "@/lib/utils/chunks";
@@ -170,13 +170,33 @@ export async function getUpcomingOccasions(
   };
 }
 
-// Each uses the user-scoped client so the Task 1 policies apply -- the insert
-// policy requires `created_by = requesting_user_id()`, so `created_by` is set
-// explicitly rather than defaulted.
+/**
+ * The sentence for a refusal about who a date is for, or null when the error
+ * is about something else. 22023 is the database functions' own refusals;
+ * 23503 on occasion_people_member is a chosen person leaving the group in the
+ * instant between a function's check and its write.
+ */
+function peopleRefusal(error: { code?: string; message?: string }): string | null {
+  const message = error.message ?? "";
+  if (error.code === "22023") {
+    if (message.includes("choose who it is for")) return GROUP_DATE_RULES.chooseWho;
+    if (message.includes("choose people who are in this group")) return GROUP_DATE_RULES.notInGroup;
+  }
+  if (error.code === "23503" && message.includes("occasion_people_member")) {
+    return GROUP_DATE_RULES.notInGroup;
+  }
+  return null;
+}
+
+// Both writers call a database function on the user-scoped client, so the
+// policies on occasions decide who may add or change a date, and the function
+// writes the date and who it is for in one transaction. created_by is set by
+// the function from the caller's own identity, never from the request.
 export async function createGroupDate(input: {
   groupId: string;
   name: string;
   occasionDate: string;
+  forIds?: string[] | null;
 }): Promise<{ data: { id: string }; error?: never } | { error: string; data?: never }> {
   const userId = await getUserId();
   if (!userId) return { error: "Not authenticated" };
@@ -188,20 +208,13 @@ export async function createGroupDate(input: {
 
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("occasions")
-    .insert({
-      group_id: parsed.data.groupId,
-      kind: "group_date" as const,
-      name: parsed.data.name,
-      occasion_date: parsed.data.occasionDate,
-      // Required by the insert policy, which checks it equals
-      // requesting_user_id(). Not defaulted in the schema on purpose: a
-      // default would be a claim the policy could not verify.
-      created_by: userId,
-    })
-    .select("id")
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("add_group_date", {
+    p_group_id: parsed.data.groupId,
+    p_name: parsed.data.name,
+    p_occasion_date: parsed.data.occasionDate,
+    // Left out and null are both a date for everyone.
+    p_user_ids: parsed.data.forIds ?? null,
+  });
 
   if (error) {
     // 42501 is RLS refusing the insert -- the caller is not a member of that
@@ -209,19 +222,21 @@ export async function createGroupDate(input: {
     if (error.code === "42501") {
       return { error: GROUP_SENTENCES.notAMember };
     }
-    console.error("createGroupDate: insert failed", error);
+    const refusal = peopleRefusal(error);
+    if (refusal) return { error: refusal };
+    console.error("createGroupDate: add_group_date failed", error);
     return { error: "Failed to create the occasion. Please try again." };
   }
 
   if (!data) {
-    console.error("createGroupDate: no row returned after insert");
+    console.error("createGroupDate: no id returned after the insert");
     return { error: "Failed to create the occasion. Please try again." };
   }
 
   revalidatePath("/dashboard");
   revalidatePath(`/groups/${parsed.data.groupId}`);
 
-  return { data: { id: data.id } };
+  return { data: { id: data } };
 }
 
 /**
@@ -232,15 +247,15 @@ export async function createGroupDate(input: {
  */
 export async function updateGroupDate(
   id: string,
-  input: { name: string; occasionDate: string }
+  input: { name: string; occasionDate: string; forIds?: string[] | null }
 ): Promise<{ data: { id: string }; error?: never } | { error: string; data?: never }> {
   const userId = await getUserId();
   if (!userId) return { error: "Not authenticated" };
 
   // groupId is not being changed, so it is not part of this input. Reuse the
-  // schema's field rules by parsing the two fields that are.
+  // schema's field rules by parsing the fields that are.
   const parsed = groupDateSchema
-    .pick({ name: true, occasionDate: true })
+    .pick({ name: true, occasionDate: true, forIds: true })
     .safeParse(input);
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Invalid occasion" };
@@ -248,30 +263,35 @@ export async function updateGroupDate(
 
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("occasions")
-    .update({
-      name: parsed.data.name,
-      occasion_date: parsed.data.occasionDate,
-    })
-    .eq("id", id)
-    .eq("kind", "group_date")
-    .select("id, group_id")
-    .maybeSingle();
+  // forIds left out leaves who the date is for as it was (so an app that does
+  // not know about it cannot wipe it by renaming); null makes it for everyone.
+  const { data, error } = await supabase.rpc("save_group_date", {
+    p_occasion_id: id,
+    p_name: parsed.data.name,
+    p_occasion_date: parsed.data.occasionDate,
+    p_set_people: parsed.data.forIds !== undefined,
+    p_user_ids: parsed.data.forIds ?? null,
+  });
 
   if (error) {
-    console.error("updateGroupDate: update failed", error);
+    if (error.code === "42501") {
+      return { error: GROUP_DATE_SENTENCES.notYoursToEdit };
+    }
+    const refusal = peopleRefusal(error);
+    if (refusal) return { error: refusal };
+    console.error("updateGroupDate: save_group_date failed", error);
     return { error: "Failed to update the occasion. Please try again." };
   }
 
+  // The function answers the date's group id, or null when no row changed.
   if (!data) {
     return { error: GROUP_DATE_SENTENCES.notYoursToEdit };
   }
 
   revalidatePath("/dashboard");
-  if (data.group_id) revalidatePath(`/groups/${data.group_id}`);
+  revalidatePath(`/groups/${data}`);
 
-  return { data: { id: data.id } };
+  return { data: { id } };
 }
 
 export async function deleteGroupDate(
@@ -305,7 +325,8 @@ export async function deleteGroupDate(
   return { ok: true };
 }
 
-// The .eq("kind", "group_date") on both update and delete above is
-// belt-and-braces: the Task 1 policies already restrict these to group dates,
-// but a celebrated occasion must never be reachable through a writer meant
-// for group dates.
+// The .eq("kind", "group_date") on the delete above is belt-and-braces: the
+// Task 1 policies already restrict it to group dates, but a celebrated
+// occasion must never be reachable through a writer meant for group dates.
+// The database functions add_group_date and save_group_date work on group
+// dates only.

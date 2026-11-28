@@ -7,6 +7,8 @@ export const GROUP_DATE_RULES = {
   name: "Give this occasion a name",
   nameTooLong: "Keep the name to 200 characters or fewer.",
   date: "Please enter a valid date (YYYY-MM-DD)",
+  chooseWho: "Choose who it's for.",
+  notInGroup: "Choose people who are in this group.",
 } as const;
 
 export const groupDateSchema = z.object({
@@ -30,6 +32,20 @@ export const groupDateSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, GROUP_DATE_RULES.date)
     .refine(isCalendarDay, GROUP_DATE_RULES.date),
+  // Who the date is for. Left out: an add makes a date for everyone and a
+  // save leaves who it is for as it was. null: for everyone. Otherwise 1 to
+  // 500 ids, each a non-empty text, repeats kept once in the place of their
+  // first appearance. Whether each is in the group is the database's to say.
+  forIds: z
+    .array(
+      z.string({ error: GROUP_DATE_RULES.chooseWho }).min(1, GROUP_DATE_RULES.chooseWho),
+      { error: GROUP_DATE_RULES.chooseWho }
+    )
+    .min(1, GROUP_DATE_RULES.chooseWho)
+    .max(500, GROUP_DATE_RULES.notInGroup)
+    .transform((ids) => [...new Set(ids)])
+    .nullable()
+    .optional(),
 });
 
 export type GroupDateInput = z.infer<typeof groupDateSchema>;

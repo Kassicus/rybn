@@ -493,45 +493,83 @@ describe("getUpcomingOccasions: who each group date is for", () => {
 
 /**
  * createGroupDate, updateGroupDate and deleteGroupDate are the three writers
- * Task 5 adds. get_upcoming_occasions() has no analog here -- these hit the
- * occasions table directly -- so what these tests pin is the action's own
- * logic: the schema gate ahead of every database call, the explicit
- * created_by claim the INSERT policy requires, the 42501 -> membership
- * message translation, and the not-found-or-not-yours message each of
- * updateGroupDate and deleteGroupDate returns on a zero-row result -- worded
- * differently per action ("...to edit" vs "...to delete"), but each one
- * never distinguishes a missing occasion from one that is not the caller's
- * (that would make the action an oracle for which occasion ids exist -- the
- * same reasoning acceptInvitation() documents), and that every writer
- * revalidates both the dashboard and the group page.
+ * Task 5 adds. createGroupDate and updateGroupDate call the database
+ * functions add_group_date and save_group_date (on the caller's own client, so
+ * the policies on occasions decide); deleteGroupDate hits the table directly.
+ * What these tests pin is the action's own logic: the schema gate ahead of
+ * every database call, what each function is called with (above all that a
+ * save which says nothing of who the date is for asks to leave its people
+ * alone), the translation of the database's refusals into sentences, and the
+ * not-found-or-not-yours message each of updateGroupDate and deleteGroupDate
+ * returns on a zero-row result -- worded differently per action ("...to edit"
+ * vs "...to delete"), but each one never distinguishes a missing occasion
+ * from one that is not the caller's (that would make the action an oracle for
+ * which occasion ids exist -- the same reasoning acceptInvitation()
+ * documents), and that every writer revalidates both the dashboard and the
+ * group page.
  */
 describe("createGroupDate", () => {
-  it("sets created_by to the caller's id explicitly, not a value the INSERT policy would have to trust unverified", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1" }, error: null }],
-    });
+  const ok = () => rpc.mockResolvedValue({ data: "occasion-1", error: null });
 
-    await createGroupDate({
-      groupId: GROUP_ID,
-      name: "Christmas 2026",
-      occasionDate: "2026-12-25",
-    });
+  it("calls add_group_date with the group, the tidied name, the day and no people when who it is for is left out, and answers the new id", async () => {
+    ok();
 
-    expect(insertSpy).toHaveBeenCalledWith(
-      "occasions",
-      expect.objectContaining({ created_by: "user_123" })
-    );
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" });
+
+    expect(result).toEqual({ data: { id: "occasion-1" } });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("add_group_date", {
+      p_group_id: GROUP_ID,
+      p_name: "Christmas 2026",
+      p_occasion_date: "2026-12-25",
+      p_user_ids: null,
+    });
+  });
+
+  it("sends no people for null, the same as for left out", async () => {
+    ok();
+    await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25", forIds: null });
+    expect(rpc).toHaveBeenCalledWith("add_group_date", expect.objectContaining({ p_user_ids: null }));
+  });
+
+  it("sends the people it is for, each once, the first appearance keeping its place", async () => {
+    ok();
+    await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d", "d", "g"] });
+    expect(rpc).toHaveBeenCalledWith("add_group_date", expect.objectContaining({ p_user_ids: ["d", "g"] }));
+  });
+
+  it("refuses an empty list with chooseWho, and anything that is not a list of texts, before reaching the database", async () => {
+    const bad = [[], [""], [1], ["d", 2], "d", 7, {}];
+    for (const forIds of bad) {
+      const result = await createGroupDate({
+        groupId: GROUP_ID,
+        name: "Dad's Birthday",
+        occasionDate: "2027-02-20",
+        forIds: forIds as unknown as string[],
+      });
+      expect(result).toEqual({ error: "Choose who it's for." });
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("refuses 501 ids with notInGroup, takes 500, before reaching the database", async () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `user_${i}`);
+
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ids(501) });
+    expect(result).toEqual({ error: "Choose people who are in this group." });
+    expect(rpc).not.toHaveBeenCalled();
+
+    ok();
+    const taken = await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ids(500) });
+    expect(taken).toEqual({ data: { id: "occasion-1" } });
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 
   it("rejects invalid input before ever reaching the database", async () => {
-    const result = await createGroupDate({
-      groupId: "not-a-uuid",
-      name: "   ",
-      occasionDate: "12/25/2026",
-    });
+    const result = await createGroupDate({ groupId: "not-a-uuid", name: "   ", occasionDate: "12/25/2026" });
 
     expect(result.error).toBeTruthy();
-    expect(insertSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("refuses a date that is not a real day, before reaching the database", async () => {
@@ -539,27 +577,25 @@ describe("createGroupDate", () => {
       const result = await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate });
       expect(result).toEqual({ error: "Please enter a valid date (YYYY-MM-DD)" });
     }
-    expect(insertSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("refuses a 201-character name with a sentence", async () => {
     const result = await createGroupDate({ groupId: GROUP_ID, name: "n".repeat(201), occasionDate: "2026-12-25" });
 
     expect(result).toEqual({ error: "Keep the name to 200 characters or fewer." });
-    expect(insertSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("takes what the website's form sends: a leap day, and a 200-character name with spaces around it, stored trimmed", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1" }, error: null }],
-    });
+    ok();
 
     const result = await createGroupDate({ groupId: GROUP_ID, name: ` ${"n".repeat(200)} `, occasionDate: "2028-02-29" });
 
     expect(result).toEqual({ data: { id: "occasion-1" } });
-    expect(insertSpy).toHaveBeenCalledWith(
-      "occasions",
-      expect.objectContaining({ name: "n".repeat(200), occasion_date: "2028-02-29" })
+    expect(rpc).toHaveBeenCalledWith(
+      "add_group_date",
+      expect.objectContaining({ p_name: "n".repeat(200), p_occasion_date: "2028-02-29" })
     );
   });
 
@@ -568,55 +604,85 @@ describe("createGroupDate", () => {
       const result = await createGroupDate({ groupId: GROUP_ID, name, occasionDate: "2026-12-25" });
       expect(result).toEqual({ error: "Give this occasion a name" });
     }
-    expect(insertSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("stores the name on one line, tidied as a group's own name is", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1" }, error: null }],
-    });
+    ok();
 
     await createGroupDate({ groupId: GROUP_ID, name: "Gran's\n80th\u{202E}\u{200B}party ", occasionDate: "2027-03-14" });
 
-    expect(insertSpy).toHaveBeenCalledWith(
-      "occasions",
-      expect.objectContaining({ name: "Gran's 80th party" })
-    );
+    expect(rpc).toHaveBeenCalledWith("add_group_date", expect.objectContaining({ p_name: "Gran's 80th party" }));
   });
 
   it('reports "You are not a member of this group" on a 42501, not the raw policy error', async () => {
-    supabase = createSupabaseMock({
-      occasions: [
-        {
-          data: null,
-          error: {
-            code: "42501",
-            message: 'new row violates row-level security policy for table "occasions"',
-          },
-        },
-      ],
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "42501", message: 'new row violates row-level security policy for table "occasions"' },
     });
 
-    const result = await createGroupDate({
-      groupId: GROUP_ID,
-      name: "Christmas 2026",
-      occasionDate: "2026-12-25",
-    });
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" });
 
     expect(result.error).toBe("You are not a member of this group");
     expect(result.error).not.toContain("row-level security");
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("answers each of the database's two 22023 refusals with its own sentence", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "choose who it is for" } });
+    expect(await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d"] }))
+      .toEqual({ error: "Choose who it's for." });
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "choose people who are in this group" } });
+    expect(await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d"] }))
+      .toEqual({ error: "Choose people who are in this group." });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("answers notInGroup when a chosen person leaves in the instant between the function's check and its write", async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "23503", message: 'insert or update on table "occasion_people" violates foreign key constraint "occasion_people_member"' },
+    });
+
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d"] });
+
+    expect(result).toEqual({ error: "Choose people who are in this group." });
+  });
+
+  it("keeps the generic sentence for any other 23503, and for any other error, and logs it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const generic = { error: "Failed to create the occasion. Please try again." };
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "23503", message: 'violates foreign key constraint "occasions_group_id_fkey"' } });
+    expect(await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" })).toEqual(generic);
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "something else" } });
+    expect(await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" })).toEqual(generic);
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "boom" } });
+    expect(await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" })).toEqual(generic);
+
+    expect(log).toHaveBeenCalledTimes(3);
+    expect(revalidatePath).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("answers the generic sentence, and logs it, when no id comes back", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpc.mockResolvedValue({ data: null, error: null });
+
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" });
+
+    expect(result).toEqual({ error: "Failed to create the occasion. Please try again." });
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
 
   it("revalidates /dashboard and the group's page", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1" }, error: null }],
-    });
+    ok();
 
-    await createGroupDate({
-      groupId: GROUP_ID,
-      name: "Christmas 2026",
-      occasionDate: "2026-12-25",
-    });
+    await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" });
 
     expect(revalidatePath).toHaveBeenCalledWith("/dashboard");
     expect(revalidatePath).toHaveBeenCalledWith(`/groups/${GROUP_ID}`);
@@ -625,26 +691,60 @@ describe("createGroupDate", () => {
   it("returns Not authenticated when signed out, without touching the database", async () => {
     getUserId.mockResolvedValue(null);
 
-    const result = await createGroupDate({
-      groupId: GROUP_ID,
-      name: "Christmas 2026",
-      occasionDate: "2026-12-25",
-    });
+    const result = await createGroupDate({ groupId: GROUP_ID, name: "Christmas 2026", occasionDate: "2026-12-25" });
 
     expect(result).toEqual({ error: "Not authenticated" });
-    expect(insertSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 
 describe("updateGroupDate", () => {
-  it("rejects invalid input before ever reaching the database", async () => {
-    const result = await updateGroupDate("occasion-1", {
-      name: "",
-      occasionDate: "not-a-date",
+  const saved = () => rpc.mockResolvedValue({ data: GROUP_ID, error: null });
+
+  it("leaves who it is for alone when the input says nothing of it, so an old phone's rename keeps a date's people", async () => {
+    saved();
+
+    const result = await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24" });
+
+    expect(result).toEqual({ data: { id: "occasion-1" } });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("save_group_date", {
+      p_occasion_id: "occasion-1",
+      p_name: "Christmas Party",
+      p_occasion_date: "2026-12-24",
+      p_set_people: false,
+      p_user_ids: null,
     });
+  });
+
+  it("makes the date for everyone when forIds is null", async () => {
+    saved();
+    await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24", forIds: null });
+    expect(rpc).toHaveBeenCalledWith("save_group_date", expect.objectContaining({ p_set_people: true, p_user_ids: null }));
+  });
+
+  it("sets the people it is for, each once, the first appearance keeping its place", async () => {
+    saved();
+    await updateGroupDate("occasion-1", { name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d", "d", "g"] });
+    expect(rpc).toHaveBeenCalledWith("save_group_date", expect.objectContaining({ p_set_people: true, p_user_ids: ["d", "g"] }));
+  });
+
+  it("refuses an empty list with chooseWho, and anything that is not a list of texts, and 501 ids with notInGroup, before reaching the database", async () => {
+    for (const forIds of [[], [""], [1], "d", 7]) {
+      expect(await updateGroupDate("occasion-1", { name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: forIds as unknown as string[] }))
+        .toEqual({ error: "Choose who it's for." });
+    }
+    const many = Array.from({ length: 501 }, (_, i) => `user_${i}`);
+    expect(await updateGroupDate("occasion-1", { name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: many }))
+      .toEqual({ error: "Choose people who are in this group." });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid input before ever reaching the database", async () => {
+    const result = await updateGroupDate("occasion-1", { name: "", occasionDate: "not-a-date" });
 
     expect(result.error).toBeTruthy();
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("refuses a date that is not a real day, and a 201-character name, with a sentence, before reaching the database", async () => {
@@ -652,60 +752,86 @@ describe("updateGroupDate", () => {
       .toEqual({ error: "Please enter a valid date (YYYY-MM-DD)" });
     expect(await updateGroupDate("occasion-1", { name: "n".repeat(201), occasionDate: "2026-12-24" }))
       .toEqual({ error: "Keep the name to 200 characters or fewer." });
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("refuses a name of only hidden characters, and stores any other on one line, tidied as a group's own name is", async () => {
     expect(await updateGroupDate("occasion-1", { name: "\u{200B}\u{2060}", occasionDate: "2026-12-24" }))
       .toEqual({ error: "Give this occasion a name" });
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
 
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1", group_id: GROUP_ID }, error: null }],
-    });
+    saved();
     await updateGroupDate("occasion-1", { name: "Christmas\u{200B}\nParty", occasionDate: "2026-12-24" });
-    expect(updateSpy).toHaveBeenCalledWith("occasions", { name: "Christmas Party", occasion_date: "2026-12-24" });
+    expect(rpc).toHaveBeenCalledWith("save_group_date", expect.objectContaining({ p_name: "Christmas Party" }));
   });
 
-  it("scopes the update to kind = group_date, so it can never reach a celebrated occasion", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1", group_id: GROUP_ID }, error: null }],
-    });
+  it("returns a not-found-or-not-yours message when the function says no row changed, without revealing which", async () => {
+    rpc.mockResolvedValue({ data: null, error: null });
 
-    await updateGroupDate("occasion-1", {
-      name: "Christmas Party",
-      occasionDate: "2026-12-24",
-    });
+    const result = await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24" });
 
-    expect(eqSpy).toHaveBeenCalledWith("occasions", "kind", "group_date");
-  });
-
-  it("returns a not-found-or-not-yours message on a zero-row result, without revealing which", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: null, error: null }],
-    });
-
-    const result = await updateGroupDate("occasion-1", {
-      name: "Christmas Party",
-      occasionDate: "2026-12-24",
-    });
-
-    // A zero-row result means "does not exist" OR "not yours" and this
-    // message must not say which -- distinguishing them would let a caller
-    // enumerate which occasion ids exist.
+    // No row changed means "does not exist" OR "not yours" and this message
+    // must not say which -- distinguishing them would let a caller enumerate
+    // which occasion ids exist.
     expect(result.error).toBe("That occasion no longer exists, or is not yours to edit");
-    expect(updateSpy).toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("revalidates /dashboard and the occasion's group page", async () => {
-    supabase = createSupabaseMock({
-      occasions: [{ data: { id: "occasion-1", group_id: GROUP_ID }, error: null }],
+  it("answers each of the database's two 22023 refusals with its own sentence", async () => {
+    const input = { name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d"] };
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "choose who it is for" } });
+    expect(await updateGroupDate("occasion-1", input)).toEqual({ error: "Choose who it's for." });
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "choose people who are in this group" } });
+    expect(await updateGroupDate("occasion-1", input)).toEqual({ error: "Choose people who are in this group." });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("answers notInGroup when a chosen person leaves in the instant between the function's check and its write", async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "23503", message: 'insert or update on table "occasion_people" violates foreign key constraint "occasion_people_member"' },
     });
 
-    await updateGroupDate("occasion-1", {
-      name: "Christmas Party",
-      occasionDate: "2026-12-24",
-    });
+    const result = await updateGroupDate("occasion-1", { name: "Dad's Birthday", occasionDate: "2027-02-20", forIds: ["d"] });
+
+    expect(result).toEqual({ error: "Choose people who are in this group." });
+  });
+
+  it("answers notYoursToEdit on a 42501", async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "not allowed" } });
+
+    const result = await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24" });
+
+    expect(result).toEqual({ error: "That occasion no longer exists, or is not yours to edit" });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("keeps the generic sentence for any other 23503, and for any other error, and logs it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const generic = { error: "Failed to update the occasion. Please try again." };
+    const input = { name: "Christmas Party", occasionDate: "2026-12-24" };
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "23503", message: 'violates foreign key constraint "occasions_group_id_fkey"' } });
+    expect(await updateGroupDate("occasion-1", input)).toEqual(generic);
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "something else" } });
+    expect(await updateGroupDate("occasion-1", input)).toEqual(generic);
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "boom" } });
+    expect(await updateGroupDate("occasion-1", input)).toEqual(generic);
+
+    expect(log).toHaveBeenCalledTimes(3);
+    expect(revalidatePath).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("revalidates /dashboard and the group page the function answers with", async () => {
+    saved();
+
+    await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24" });
 
     expect(revalidatePath).toHaveBeenCalledWith("/dashboard");
     expect(revalidatePath).toHaveBeenCalledWith(`/groups/${GROUP_ID}`);
@@ -714,13 +840,10 @@ describe("updateGroupDate", () => {
   it("returns Not authenticated when signed out, without touching the database", async () => {
     getUserId.mockResolvedValue(null);
 
-    const result = await updateGroupDate("occasion-1", {
-      name: "Christmas Party",
-      occasionDate: "2026-12-24",
-    });
+    const result = await updateGroupDate("occasion-1", { name: "Christmas Party", occasionDate: "2026-12-24" });
 
     expect(result).toEqual({ error: "Not authenticated" });
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 
