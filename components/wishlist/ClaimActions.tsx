@@ -1,77 +1,72 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   markAsPurchased,
   markOutOfStock,
   unmarkOutOfStock,
 } from "@/lib/actions/wishlist";
 import { claimItem, releaseClaim } from "@/lib/actions/claims";
-import { getMyRecipients } from "@/lib/actions/gift-tracking";
-import { createGift } from "@/lib/actions/gift-tracking";
-import { isExternalImageUrl } from "@/lib/storage/image-value";
-import { Gift, Check, X, ShoppingBag, ClipboardList, Plus, AlertTriangle } from "lucide-react";
-
-interface WishlistItemData {
-  title: string;
-  description?: string | null;
-  url?: string | null;
-  price?: number | null;
-  /**
-   * The item's RAW image value, not the signed URL that is rendered.
-   *
-   * "Add to Gift Tracker" copies this onto a gift the VIEWER owns, so it has to
-   * be something durable. A signed URL is not: it would be stored and then die
-   * within the hour. The item owner's object path is not either -- it lives in
-   * their private folder, and the write path (correctly) refuses a path the
-   * caller does not own. Server-side masking means this arrives as either an
-   * external URL or null, and only the external case is carried over.
-   */
-  image_path?: string | null;
-  /**
-   * True when the item HAS an image but it is an uploaded object rather than a
-   * pasted URL -- i.e. exactly the case where the photo cannot be carried over.
-   *
-   * image_path alone cannot express this: it is null both for "no image" and
-   * for "an image we are not allowed to hand you", and the user needs to be
-   * told about the second one.
-   */
-  image_is_private_upload?: boolean;
-}
+import type { ClaimedGift } from "@/lib/gift-tracking/claimed-gift";
+import { Gift, Check, X, ShoppingBag, AlertTriangle } from "lucide-react";
 
 /**
- * Success confirmation for "Add to Gift Tracker", including the one thing the
- * user would otherwise be left to notice for themselves.
+ * What claiming did in the claimer's gift tracker, said once the claim lands.
  *
- * An uploaded wishlist image lives in the OWNER's private storage folder, and
- * there is no durable reference to it a different user's gift row could hold:
- * the signed URL on screen expires within the hour, and the object path is
- * refused on write because it is not the claimer's. So it is not copied. Saying
- * nothing would let the photo vanish silently between two screens, which is the
- * failure mode this whole change exists to stop doing elsewhere.
+ * Claiming files the item as a gift for the list's owner (claimItem does it,
+ * on the server), so there is nothing to pick here: the note says who the
+ * tracker has it under and links to it. `gift` is null when the claim stands
+ * but its gift could not be filed, and the note says that instead of nothing.
+ *
+ * The one thing the person would otherwise be left to notice for themselves:
+ * an uploaded wishlist image lives in the OWNER's private storage folder, and
+ * there is no durable reference to it a different user's gift row could hold.
+ * The signed URL on screen expires within the hour, and the object path is
+ * refused on write because it is not the claimer's. So it is not copied, and
+ * saying nothing would let the photo vanish silently between two screens.
  */
-function GiftTrackerSuccess({
+function GiftTrackerNote({
+  gift,
   photoDropped,
   standalone = false,
 }: {
+  gift: ClaimedGift | null;
   photoDropped?: boolean;
   standalone?: boolean;
 }) {
+  const frame = standalone ? "pt-3 border-t border-light-border" : "w-full";
+
+  if (gift === null) {
+    return (
+      <div className={frame}>
+        <Text size="sm" variant="secondary">
+          Claimed, but it could not be added to your Gift Tracker.
+        </Text>
+      </div>
+    );
+  }
+
   return (
-    <div className={standalone ? "pt-3 border-t border-light-border" : undefined}>
-      <div className="flex items-center gap-1.5 text-sm text-success">
-        <Check className="w-4 h-4" />
-        <span>Added to Gift Tracker</span>
+    <div className={frame}>
+      <div className="flex items-center gap-1.5 flex-wrap text-sm text-success">
+        <Check className="w-4 h-4 shrink-0" />
+        <span>
+          {gift.recipientName
+            ? `Added to your Gift Tracker for ${gift.recipientName}`
+            : "Added to your Gift Tracker"}
+        </span>
+        <Link
+          href={`/gift-tracker/${gift.recipientId}/${gift.giftId}`}
+          className="underline"
+          // The card's row cancels every click inside it; this one is a real link.
+          onClick={(e) => e.stopPropagation()}
+        >
+          View
+        </Link>
       </div>
       {photoDropped && (
         <Text size="sm" variant="secondary" className="mt-1">
@@ -80,11 +75,6 @@ function GiftTrackerSuccess({
       )}
     </div>
   );
-}
-
-interface GiftRecipient {
-  id: string;
-  name: string;
 }
 
 interface ClaimActionsProps {
@@ -123,7 +113,15 @@ interface ClaimActionsProps {
    */
   claimedOccasionLabel?: string | null;
   variant?: "card" | "detail";
-  itemData?: WishlistItemData;
+  /**
+   * True when the item HAS an image but it is an uploaded object rather than a
+   * pasted URL: exactly the case where the photo cannot be carried over to the
+   * claimer's gift. The page works it out (an image that renders, with no
+   * stored value handed to this viewer), because the stored value alone cannot
+   * say it: it is null both for "no image" and for "an image we are not
+   * allowed to hand you".
+   */
+  photoIsPrivateUpload?: boolean;
   /**
    * Called after any action that changes claim, purchase or stock state.
    *
@@ -149,7 +147,7 @@ export function ClaimActions({
   kind,
   claimedOccasionLabel = null,
   variant = "card",
-  itemData,
+  photoIsPrivateUpload = false,
   onChanged,
 }: ClaimActionsProps) {
   const router = useRouter();
@@ -157,29 +155,16 @@ export function ClaimActions({
   const [isStockLoading, setIsStockLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Gift tracker state
-  const [showGiftTracker, setShowGiftTracker] = useState(false);
-  const [recipients, setRecipients] = useState<GiftRecipient[]>([]);
-  const [selectedRecipient, setSelectedRecipient] = useState<string>("");
-  const [isAddingToTracker, setIsAddingToTracker] = useState(false);
-  const [trackerSuccess, setTrackerSuccess] = useState(false);
+  // What the claim made here did in the gift tracker; null until one is made
+  // here, and again once it is given up. `gift` is null inside it when the
+  // claim stands but its gift could not be filed.
+  const [tracked, setTracked] = useState<{ gift: ClaimedGift | null } | null>(
+    null
+  );
 
   const isClaimedByMe = claimedBy === currentUserId;
   const isClaimedByOther = claimedBy && !isClaimedByMe;
   const isOutOfStock = !!outOfStockMarkedBy;
-
-  // Fetch recipients when showing gift tracker option
-  useEffect(() => {
-    async function fetchRecipients() {
-      if (showGiftTracker && recipients.length === 0) {
-        const { data } = await getMyRecipients();
-        if (data) {
-          setRecipients(data);
-        }
-      }
-    }
-    fetchRecipients();
-  }, [showGiftTracker, recipients.length]);
 
   const handleClaim = async () => {
     setIsLoading(true);
@@ -191,40 +176,12 @@ export function ClaimActions({
     if ("error" in result) {
       setError(result.error);
     } else {
-      // Show gift tracker option after successful claim
-      setShowGiftTracker(true);
+      // claimItem filed the gift for the list's owner; say where it went.
+      setTracked({ gift: result.data.gift });
     }
     setIsLoading(false);
     router.refresh();
     onChanged?.();
-  };
-
-  const handleAddToGiftTracker = async () => {
-    if (!selectedRecipient || !itemData) return;
-
-    setIsAddingToTracker(true);
-    setError(null);
-
-    const result = await createGift({
-      recipient_id: selectedRecipient,
-      name: itemData.title,
-      description: itemData.description || undefined,
-      product_link: itemData.url || undefined,
-      price: itemData.price || undefined,
-      photo_url: isExternalImageUrl(itemData.image_path)
-        ? itemData.image_path
-        : undefined,
-      status: "planned", // Start as planned, user can update when ordered
-      season_year: new Date().getFullYear(),
-    });
-
-    if (result.error) {
-      setError(result.error);
-    } else {
-      setTrackerSuccess(true);
-      setShowGiftTracker(false);
-    }
-    setIsAddingToTracker(false);
   };
 
   const handleUnclaim = async () => {
@@ -236,6 +193,9 @@ export function ClaimActions({
     // `error` surfaces here.
     if ("error" in result) {
       setError(result.error);
+    } else {
+      // releaseClaim took the gift out of the tracker with the claim.
+      setTracked(null);
     }
     setIsLoading(false);
     router.refresh();
@@ -325,61 +285,13 @@ export function ClaimActions({
                 <X className="w-4 h-4" />
                 Unclaim
               </Button>
-              {itemData && !trackerSuccess && !showGiftTracker && (
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={() => setShowGiftTracker(true)}
-                >
-                  <ClipboardList className="w-4 h-4" />
-                  Add to Gift Tracker
-                </Button>
-              )}
-              {trackerSuccess && (
-                <GiftTrackerSuccess
-                  photoDropped={itemData?.image_is_private_upload}
+              {tracked && (
+                <GiftTrackerNote
+                  gift={tracked.gift}
+                  photoDropped={photoIsPrivateUpload}
                 />
               )}
             </div>
-
-            {/* Gift Tracker Recipient Selection */}
-            {showGiftTracker && itemData && (
-              <div className="flex items-center gap-2 pt-2 border-t border-light-border">
-                <ClipboardList className="w-4 h-4 text-light-text-secondary" />
-                <Select
-                  value={selectedRecipient}
-                  onValueChange={setSelectedRecipient}
-                >
-                  <SelectTrigger className="w-40 h-8 text-sm">
-                    <SelectValue placeholder="Select recipient" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {recipients.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="primary"
-                  size="small"
-                  onClick={handleAddToGiftTracker}
-                  loading={isAddingToTracker}
-                  disabled={!selectedRecipient}
-                >
-                  <Plus className="w-4 h-4" />
-                  Add
-                </Button>
-                <Button
-                  variant="tertiary"
-                  size="small"
-                  onClick={() => setShowGiftTracker(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            )}
           </div>
         )}
 
@@ -407,61 +319,13 @@ export function ClaimActions({
                 <X className="w-4 h-4" />
                 Unclaim
               </Button>
-              {itemData && !trackerSuccess && !showGiftTracker && (
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={() => setShowGiftTracker(true)}
-                >
-                  <ClipboardList className="w-4 h-4" />
-                  Add to Gift Tracker
-                </Button>
-              )}
-              {trackerSuccess && (
-                <GiftTrackerSuccess
-                  photoDropped={itemData?.image_is_private_upload}
+              {tracked && (
+                <GiftTrackerNote
+                  gift={tracked.gift}
+                  photoDropped={photoIsPrivateUpload}
                 />
               )}
             </div>
-
-            {/* Gift Tracker Recipient Selection */}
-            {showGiftTracker && itemData && (
-              <div className="flex items-center gap-2 pt-2 border-t border-light-border">
-                <ClipboardList className="w-4 h-4 text-light-text-secondary" />
-                <Select
-                  value={selectedRecipient}
-                  onValueChange={setSelectedRecipient}
-                >
-                  <SelectTrigger className="w-40 h-8 text-sm">
-                    <SelectValue placeholder="Select recipient" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {recipients.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="primary"
-                  size="small"
-                  onClick={handleAddToGiftTracker}
-                  loading={isAddingToTracker}
-                  disabled={!selectedRecipient}
-                >
-                  <Plus className="w-4 h-4" />
-                  Add
-                </Button>
-                <Button
-                  variant="tertiary"
-                  size="small"
-                  onClick={() => setShowGiftTracker(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            )}
           </div>
         )}
 
@@ -558,65 +422,12 @@ export function ClaimActions({
             </Button>
           </div>
 
-          {/* Gift Tracker Option */}
-          {itemData && !trackerSuccess && !showGiftTracker && (
-            <div className="pt-3 border-t border-light-border">
-              <Button
-                variant="secondary"
-                onClick={() => setShowGiftTracker(true)}
-              >
-                <ClipboardList className="w-4 h-4" />
-                Add to Gift Tracker
-              </Button>
-            </div>
-          )}
-
-          {trackerSuccess && (
-            <GiftTrackerSuccess
-              photoDropped={itemData?.image_is_private_upload}
+          {tracked && (
+            <GiftTrackerNote
+              gift={tracked.gift}
+              photoDropped={photoIsPrivateUpload}
               standalone
             />
-          )}
-
-          {/* Gift Tracker Recipient Selection */}
-          {showGiftTracker && itemData && (
-            <div className="pt-3 border-t border-light-border space-y-2">
-              <Text size="sm" variant="secondary">
-                Select a recipient to track this gift:
-              </Text>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={selectedRecipient}
-                  onValueChange={setSelectedRecipient}
-                >
-                  <SelectTrigger className="w-48">
-                    <SelectValue placeholder="Select recipient" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {recipients.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="primary"
-                  onClick={handleAddToGiftTracker}
-                  loading={isAddingToTracker}
-                  disabled={!selectedRecipient}
-                >
-                  <Plus className="w-4 h-4" />
-                  Add
-                </Button>
-                <Button
-                  variant="tertiary"
-                  onClick={() => setShowGiftTracker(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
           )}
         </div>
       )}

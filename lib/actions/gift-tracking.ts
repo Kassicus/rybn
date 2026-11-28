@@ -2,7 +2,10 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { RECIPIENT_SENTENCES } from "@/lib/gift-tracking/sentences";
+import { todayISO } from "@/lib/claims/active";
+import { isGiftStillClaimed } from "@/lib/gift-tracking/claimed-gift";
+import { GIFT_SENTENCES, RECIPIENT_SENTENCES } from "@/lib/gift-tracking/sentences";
+import { createGiftStore } from "@/lib/mobile/gift-store-live";
 import type { RecipientFormData, TrackedGiftFormData, GiftStatus, GiftTrackingStats } from "@/lib/schemas/gift-tracking";
 import {
   withSignedGiftPhoto,
@@ -488,6 +491,10 @@ export async function archiveSeasonGifts(seasonYear: number) {
 
 /**
  * Delete a tracked gift
+ *
+ * A gift for an item the caller still has claimed is refused (GIFT_SENTENCES.stillClaimed): opening the tracker files
+ * every such claim, so it would only come back. The item is unclaimed on its wishlist instead, as in the app, which
+ * answers "Release this claim instead." When that cannot be checked, nothing is deleted.
  */
 export async function deleteGift(giftId: string) {
   const supabase = await createClient();
@@ -496,6 +503,18 @@ export async function deleteGift(giftId: string) {
 
   if (!userId) {
     return { error: "Not authenticated" };
+  }
+
+  let stillClaimed: boolean;
+  try {
+    const store = await createGiftStore(userId);
+    stillClaimed = await isGiftStillClaimed(store, giftId, todayISO());
+  } catch (e) {
+    console.error(`deleteGift: could not tell whether gift ${giftId} is still claimed`, e);
+    return { error: "Failed to delete this gift. Please try again." };
+  }
+  if (stillClaimed) {
+    return { error: GIFT_SENTENCES.stillClaimed };
   }
 
   const { error } = await supabase
