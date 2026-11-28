@@ -23,6 +23,12 @@ interface Group {
 interface WishlistPrivacySelectorProps {
   choice: PrivacyChoice;
   onChange: (choice: PrivacyChoice) => void;
+  /**
+   * A save was refused because "Just one group" had no group picked. The
+   * sentence shows only while that is still so: it goes as soon as a group is
+   * picked or another option is chosen.
+   */
+  groupRequired?: boolean;
   className?: string;
 }
 
@@ -56,10 +62,15 @@ const OPTIONS = [
  * item was saved while the family/friends/work toggles still existed. It is
  * shown as its own selected row so that editing the title of such an item
  * cannot quietly widen who can see it.
+ *
+ * "Just one group" is first chosen with no group picked (`groupId: ""`). The
+ * stored shape has no such state, so whoever renders this must hand back the
+ * choice it was given rather than one read from what would be stored.
  */
 export function WishlistPrivacySelector({
   choice,
   onChange,
+  groupRequired = false,
   className,
 }: WishlistPrivacySelectorProps) {
   const [groups, setGroups] = useState<Group[]>([]);
@@ -168,6 +179,11 @@ export function WishlistPrivacySelector({
             <Text size="sm" variant="secondary">
               You are not in any groups yet, so there is nothing to restrict it
               to.
+            </Text>
+          )}
+          {groupRequired && !choice.groupId && (
+            <Text size="sm" variant="error" role="alert">
+              Choose a group, or pick another option.
             </Text>
           )}
         </div>

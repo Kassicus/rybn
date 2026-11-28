@@ -45,6 +45,7 @@ export default function AddWishlistItemPage() {
     formState: { errors },
     watch,
     setValue,
+    getValues,
   } = useForm<WishlistItemFormData>({
     // @ts-expect-error - Zod resolver type inference mismatch with React Hook Form
     resolver: zodResolver(wishlistItemSchema),
@@ -61,12 +62,20 @@ export default function AddWishlistItemPage() {
   // The form holds the stored two-axis shape; the selector speaks in three
   // plain choices. lib/wishlist/privacy-choice.ts owns the translation and is
   // where the tests for it live.
-  const privacyChoice = fromStored({
-    visibleToGroupTypes: watch("visible_to_group_types") ?? [],
-    restrictToGroup: watch("restrict_to_group") ?? null,
-  });
+  //
+  // The choice is kept as the selector gave it, not read back from the form.
+  // "Just one group" begins with no group picked, and the stored shape cannot
+  // say that: an empty restriction reads back as no restriction, so the
+  // choice would come back as "Only you".
+  const [privacyChoice, setChoice] = useState<PrivacyChoice>(() =>
+    fromStored({
+      visibleToGroupTypes: getValues("visible_to_group_types") ?? [],
+      restrictToGroup: getValues("restrict_to_group") ?? null,
+    })
+  );
 
   const setPrivacyChoice = (choice: PrivacyChoice) => {
+    setChoice(choice);
     const stored = toStored(choice);
     setValue("visible_to_group_types", stored.visibleToGroupTypes, { shouldDirty: true });
     setValue("restrict_to_group", stored.restrictToGroup, { shouldDirty: true });
@@ -261,6 +270,7 @@ export default function AddWishlistItemPage() {
           <WishlistPrivacySelector
             choice={privacyChoice}
             onChange={setPrivacyChoice}
+            groupRequired={Boolean(errors.restrict_to_group)}
           />
         </FormSection>
 
