@@ -107,37 +107,38 @@ describe("GET /api/mobile/v1/groups/[id]", () => {
       expect(m).toMatchObject({ itemCount: expect.any(Number), hasGift: expect.any(Boolean), isYou: expect.any(Boolean) });
       expect(Object.keys(m.person)).toEqual(["id", "name", "username", "avatarUrl"]);
     }
-    expect(body.occasions).toHaveLength(2);
+    expect(body.occasions).toHaveLength(3);
     for (const o of body.occasions) {
       expect(o).toMatchObject({ occasion: expect.any(Object), people: expect.any(Array), started: expect.any(Number), total: expect.any(Number) });
       expect(Object.keys(o.occasion)).toEqual(["key", "kind", "title", "date", "group"]);
-      // The one field added to an occasion: which date the caller may change
-      expect(Object.keys(o)).toEqual(["occasion", "people", "started", "total", "change"]);
+      // The fields added to an occasion: who a date is for, and which date the caller may change
+      expect(Object.keys(o)).toEqual(["occasion", "people", "started", "total", "for", "change"]);
     }
   });
 
   it("marks the dates the caller may change, from who made this group's dates on the page", async () => {
     const changes = async () =>
       (await (await GET(get(IDS.rivera), ctx(IDS.rivera))).json()).occasions.map((o: { change: unknown }) => o.change);
-    expect(await changes()).toEqual([{ id: IDS.xmas }, null]);
-    expect(holder.current.groupDateMakers.mock.calls).toEqual([[[IDS.xmas]]]);
+    // Christmas 2026, Mom's Birthday, Dad's Birthday: Sam made the first, Dad the last
+    expect(await changes()).toEqual([{ id: IDS.xmas }, null, null]);
+    expect(holder.current.groupDateMakers.mock.calls).toEqual([[[IDS.xmas, IDS.dadBirthday]]]);
     // Dad made it: Sam, a member, may not change it; as an admin he may
     holder.current.groupDateMakers.mockResolvedValue(new Map([[IDS.xmas, world().people.dad.id]]));
-    expect(await changes()).toEqual([null, null]);
+    expect(await changes()).toEqual([null, null, null]);
     const read = holder.current.getGroupById.getMockImplementation()!;
     holder.current.getGroupById.mockImplementation(async (id: string) => {
       const found = await read(id);
       return { data: { ...found.data, group_members: found.data.group_members.map(
         (m: { user_id: string }) => (m.user_id === SAM ? { ...m, role: "admin" } : m)) } };
     });
-    expect(await changes()).toEqual([{ id: IDS.xmas }, null]);
+    expect(await changes()).toEqual([{ id: IDS.xmas }, null, { id: IDS.dadBirthday }]);
   });
 
   it("lists only the group's own dates, and asks who made only those", async () => {
     // Sam is in both groups, so his occasions hold Book Club's book swap too
     holder.current.getUpcomingOccasions.mockResolvedValue({ data: [...world().upcoming, bookSwap()] });
     expect(await (await GET(get(IDS.rivera), ctx(IDS.rivera))).json()).toEqual(fixture("group"));
-    expect(holder.current.groupDateMakers.mock.calls).toEqual([[[IDS.xmas]]]);
+    expect(holder.current.groupDateMakers.mock.calls).toEqual([[[IDS.xmas, IDS.dadBirthday]]]);
 
     holder.current.groupDateMakers.mockClear();
     const club = await (await GET(get(IDS.bookClub), ctx(IDS.bookClub))).json();

@@ -116,6 +116,8 @@ vi.mock("@/lib/supabase/server", () => ({
 const { revalidatePath } = await import("next/cache");
 const { getUpcomingOccasions, createGroupDate, updateGroupDate, deleteGroupDate } =
   await import("./occasions");
+const { shoppingPeople } = await import("@/lib/mobile/occasions");
+const { shoppingOccasion } = await import("@/lib/mobile/shopping");
 
 const GROUP_ID = "11111111-1111-1111-8111-111111111111";
 
@@ -403,6 +405,35 @@ describe("getUpcomingOccasions: who each group date is for", () => {
     const namesAsked = inSpy.mock.calls.filter(([table]) => table === "user_profiles");
     expect(namesAsked).toHaveLength(1);
     expect([...(namesAsked[0][2] as string[])].sort()).toEqual(["user_1mom", "user_9dad", "user_a", "user_b"]);
+  });
+
+  it("lists a date's people in the order the phone's answer lists whom to shop for (byPersonName)", async () => {
+    // Names where two orderings could part: a blank display name (the username counts), no names (Someone), the same
+    // name in two cases, an accent, and two people of one name (the id decides). The read returns them scrambled.
+    const rows = [
+      { id: "user_c", username: "zoe", display_name: "  " },
+      { id: "user_f", username: "sam-a", display_name: "Sam" },
+      { id: "user_b", username: null, display_name: null },
+      { id: "user_d", username: "y", display_name: "Alex" },
+      { id: "user_g", username: "g", display_name: `${String.fromCharCode(0xc9)}lodie` },
+      { id: "user_e", username: "sam-z", display_name: "Sam" },
+      { id: "user_a", username: "x", display_name: "alex" },
+    ];
+    supabase = createSupabaseMock({
+      occasions: [{
+        data: [{ id: "o1", for_chosen_people: true, occasion_people: rows.map((r) => ({ user_id: r.id })) }],
+        error: null,
+      }],
+      user_profiles: [{ data: rows, error: null }],
+    });
+    rpc.mockResolvedValue({ data: [rpcRow("o1")], error: null });
+
+    const [date] = (await getUpcomingOccasions()).data!;
+    const members = new Map([[GROUP_ID, rows.map((r) => ({ ...r, avatar_url: null }))]]);
+    const entry = shoppingOccasion(date, shoppingPeople(date, "user_caller", members, new Map()), [], "user_caller");
+
+    expect(entry.for?.people).toEqual(entry.people.map((e) => e.person.id));
+    expect(entry.for?.people).toEqual(["user_a", "user_d", "user_g", "user_e", "user_f", "user_b", "user_c"]);
   });
 
   it("a chosen person whose profile does not come back keeps null names", async () => {

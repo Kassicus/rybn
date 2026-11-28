@@ -246,6 +246,16 @@
               "id": "7d1e5b3c-9a2f-4c6d-8e0b-1f2a3b4c5d6e",
               "name": "Rivera Family"
             }
+          },
+          {
+            "key": "group_date:5f3b0d8c-6e2a-4b4f-8c9d-7a8b9c0d1e2f",
+            "kind": "group_date",
+            "title": "Dad's Birthday",
+            "date": "2027-02-20",
+            "group": {
+              "id": "7d1e5b3c-9a2f-4c6d-8e0b-1f2a3b4c5d6e",
+              "name": "Rivera Family"
+            }
           }
         ]
       },
@@ -340,6 +350,16 @@
         "kind": "group_date",
         "title": "Christmas 2026",
         "date": "2026-12-25",
+        "group": {
+          "id": "7d1e5b3c-9a2f-4c6d-8e0b-1f2a3b4c5d6e",
+          "name": "Rivera Family"
+        }
+      },
+      {
+        "key": "group_date:5f3b0d8c-6e2a-4b4f-8c9d-7a8b9c0d1e2f",
+        "kind": "group_date",
+        "title": "Dad's Birthday",
+        "date": "2027-02-20",
         "group": {
           "id": "7d1e5b3c-9a2f-4c6d-8e0b-1f2a3b4c5d6e",
           "name": "Rivera Family"

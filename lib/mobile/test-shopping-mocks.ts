@@ -104,8 +104,9 @@ export function worldMocks(): WorldMocks {
       photo_url: g.photo_url === null ? null : w.signedGiftPhoto(g.photo_url),
       photo_path: g.photo_url,
     })),
-    // Sam made Christmas 2026, and Priya Book Club's book swap.
-    groupDateMakers: vi.fn(async (ids: string[]) => only(new Map([[IDS.xmas, SAM], [BOOK_SWAP, w.people.priya.id]]), ids)),
+    // Sam made Christmas 2026, Dad made Dad's Birthday, and Priya Book Club's book swap.
+    groupDateMakers: vi.fn(async (ids: string[]) =>
+      only(new Map([[IDS.xmas, SAM], [IDS.dadBirthday, w.people.dad.id], [BOOK_SWAP, w.people.priya.id]]), ids)),
   };
 }
 

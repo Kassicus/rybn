@@ -1,3 +1,4 @@
+import { dateIsFor } from "@/lib/occasions/audience";
 import {
   occasionLabel,
   type OccasionKind,
@@ -108,7 +109,10 @@ export function homeOccasions(upcoming: UpcomingOccasion[], callerId: string): U
   });
 }
 
-/** §5.1: birthdays and anniversaries that are the person's, and the group dates of groups they share with the caller. */
+/**
+ * §5.1: birthdays and anniversaries that are the person's, and the dates of groups they share with the caller that
+ * are for everyone or for that person.
+ */
 export function occasionsInvolving(
   personId: string,
   upcoming: UpcomingOccasion[],
@@ -116,10 +120,14 @@ export function occasionsInvolving(
 ): UpcomingOccasion[] {
   return upcoming.filter((o) =>
     o.kind === "group_date"
-      ? o.groupId !== null && sharedGroupIds.has(o.groupId)
+      ? o.groupId !== null && sharedGroupIds.has(o.groupId) && dateIsFor(o, personId)
       : isOccasionFor(o, personId));
 }
 
+/**
+ * Whom the caller shops for at an occasion, by name: never the caller. A group's date lists the members of its group
+ * it is for (every one, or its chosen people still in the group); a birthday or anniversary its one or two people.
+ */
 export function shoppingPeople(
   o: UpcomingOccasion,
   callerId: string,
@@ -128,7 +136,8 @@ export function shoppingPeople(
 ): PersonRow[] {
   let people: PersonRow[];
   if (o.kind === "group_date") {
-    people = (o.groupId === null ? [] : members.get(o.groupId) ?? []).filter((p) => p.id !== callerId);
+    people = (o.groupId === null ? [] : members.get(o.groupId) ?? [])
+      .filter((p) => p.id !== callerId && dateIsFor(o, p.id));
   } else {
     people = occasionCelebrantIds(o)
       .filter((id) => id !== callerId)

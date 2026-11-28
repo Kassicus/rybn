@@ -104,7 +104,8 @@ describe("GET /api/mobile/v1/gifts/[id]", () => {
   });
   it("offers a typed name's gift only the group dates", async () => {
     const body = await (await GET(get(IDS.giftHat), ctx(IDS.giftHat))).json();
-    expect(body.occasions.map((o: { key: string }) => o.key)).toEqual([IDS.xmasKey]);
+    // Every one of them, a date for chosen people too: a typed name is not one of a group's members
+    expect(body.occasions.map((o: { key: string }) => o.key)).toEqual([IDS.xmasKey, `group_date:${IDS.dadBirthday}`]);
   });
   it("carries no recipient id and no user id", async () =>
     expect(await (await GET(get(IDS.giftScarf), ctx(IDS.giftScarf))).text()).not.toMatch(/recipient_id|recipientId|user_id|userId|claimedBy/));

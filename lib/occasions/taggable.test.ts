@@ -6,6 +6,7 @@ import {
   resolveTaggedChips,
 } from "./taggable";
 import type { UpcomingOccasion } from "./display";
+import { IDS, SAM, world } from "@/lib/mobile/test-shopping";
 
 const USER = "user-1";
 const OTHER = "user-2";
@@ -115,6 +116,23 @@ describe("taggableOccasions", () => {
       partnerDisplayName: "Sam",
     });
     expect(taggableOccasions([shared], USER)).toEqual([]);
+  });
+
+  // A group's date for chosen people is offered to those people only.
+  it("keeps a group date for chosen people the caller is one of, and drops one for other people or for nobody now", () => {
+    const person = (id: string) => ({ id, username: null, displayName: null });
+    const withMe = groupDate({ occasionId: "occ-2", forPeople: [person(OTHER), person(USER)] });
+    const notMe = groupDate({ occasionId: "occ-3", forPeople: [person(OTHER)] });
+    const nobody = groupDate({ occasionId: "occ-4", forPeople: [] });
+    const everyone = groupDate();
+    expect(taggableOccasions([withMe, notMe, nobody, everyone], USER)).toEqual([withMe, everyone]);
+  });
+
+  it("offers Dad's Birthday to Dad and not to Sam, and Christmas 2026 to both", () => {
+    const w = world();
+    const offered = (id: string) => taggableOccasions(w.upcoming, id).map((o) => o.occasionId);
+    expect(offered(SAM)).toEqual([null, IDS.xmas]);
+    expect(offered(w.people.dad.id)).toEqual([IDS.xmas, IDS.dadBirthday]);
   });
 });
 

@@ -1,3 +1,4 @@
+import { dateIsFor } from "@/lib/occasions/audience";
 import { isOccasionFor } from "@/lib/occasions/celebrant";
 import { occasionLabel, type UpcomingOccasion } from "@/lib/occasions/display";
 import { formatMonthDay } from "@/lib/utils/dates";
@@ -38,9 +39,12 @@ import { formatMonthDay } from "@/lib/utils/dates";
  * still inserted unconditionally under the caller would have materialized a
  * SECOND occasion for every couple that tagged before claiming.
  *
- * A group_date carries no celebrant at all -- it is a shared occasion any
- * member of the group may tag toward -- so every group_date the caller can
- * see passes through unfiltered.
+ * A group_date carries no celebrant at all. One for everyone is a shared
+ * occasion any member of the group may tag toward, so it passes through; one
+ * for chosen people passes through only for those people (dateIsFor), so
+ * nobody is offered someone else's day for their own items. A tag already on
+ * an item for a date that is no longer offered stays until its owner takes it
+ * off.
  *
  * KNOWN GAP, deliberate -- do not "fix" by removing group_date from this
  * filter: tagging an item for a group_date currently has no read path. The
@@ -61,8 +65,8 @@ export function taggableOccasions(
   occasions: UpcomingOccasion[],
   userId: string
 ): UpcomingOccasion[] {
-  return occasions.filter(
-    (o) => o.kind === "group_date" || isOccasionFor(o, userId)
+  return occasions.filter((o) =>
+    o.kind === "group_date" ? dateIsFor(o, userId) : isOccasionFor(o, userId)
   );
 }
 

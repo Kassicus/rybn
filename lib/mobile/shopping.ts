@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dateIsFor, isForChosenPeople, isOnlyForCaller } from "@/lib/occasions/audience";
 import { occasionInvolvesAny } from "@/lib/occasions/celebrant";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
 import { itemsTaggedFor, partitionByOccasion } from "@/lib/occasions/order";
@@ -31,15 +32,36 @@ export interface ShoppingFor {
   person: MobilePerson;
   giftCount: number;
 }
+/**
+ * Who a group's date for chosen people is for: the ids of its chosen people still in the group, in the order the
+ * reader gave them (by name then id), the caller among them when they are one; and whether the caller is one.
+ */
+export interface OccasionAudience {
+  people: string[];
+  includesYou: boolean;
+}
 export interface ShoppingOccasion {
   occasion: MobileOccasion;
   people: ShoppingFor[];
   started: number;
   total: number;
+  /** null for a date for everyone, and always for a birthday or anniversary. */
+  for: OccasionAudience | null;
+}
+
+function occasionAudience(o: UpcomingOccasion, callerId: string): OccasionAudience | null {
+  const chosen = isForChosenPeople(o) ? o.forPeople : null;
+  if (chosen === null) return null;
+  return { people: chosen.map((p) => p.id), includesYou: dateIsFor(o, callerId) };
 }
 
 /** §5.4: a gift counts toward the occasion it is filed under, and nowhere else. */
-export function shoppingOccasion(o: UpcomingOccasion, people: PersonRow[], views: GiftView[]): ShoppingOccasion {
+export function shoppingOccasion(
+  o: UpcomingOccasion,
+  people: PersonRow[],
+  views: GiftView[],
+  callerId: string,
+): ShoppingOccasion {
   const entries = people.map((p): ShoppingFor => ({
     person: mobilePerson(p),
     giftCount: views.filter((v) =>
@@ -50,9 +72,11 @@ export function shoppingOccasion(o: UpcomingOccasion, people: PersonRow[], views
     people: entries,
     started: entries.filter((e) => e.giftCount > 0).length,
     total: entries.length,
+    for: occasionAudience(o, callerId),
   };
 }
 
+/** Leaves out, as it does the caller's own birthday, a date for the caller and nobody else still in its group. */
 export function buildHome(input: {
   callerId: string;
   upcoming: UpcomingOccasion[];
@@ -60,9 +84,12 @@ export function buildHome(input: {
   profiles: ReadonlyMap<string, PersonRow>;
   views: GiftView[];
 }): { occasions: ShoppingOccasion[] } {
+  const { callerId } = input;
   return {
-    occasions: homeOccasions(input.upcoming, input.callerId).map((o) =>
-      shoppingOccasion(o, shoppingPeople(o, input.callerId, input.members, input.profiles), input.views)),
+    occasions: homeOccasions(input.upcoming, callerId)
+      .filter((o) => !isOnlyForCaller(o, callerId))
+      .map((o) =>
+        shoppingOccasion(o, shoppingPeople(o, callerId, input.members, input.profiles), input.views, callerId)),
   };
 }
 
@@ -101,7 +128,8 @@ export interface GroupPage {
 /**
  * A person the roles do not name is read as a member, the role that can do the least. A group date carries `change`
  * as the database decides who may change it: someone in the group who made it, or is an owner or admin of it. `makers`
- * holds who made each of the group's dates; one it does not name is changed by an owner or admin alone.
+ * holds who made each of the group's dates; one it does not name is changed by an owner or admin alone. Every one of
+ * the group's dates is listed, a date for the caller alone too, with nobody to shop for.
  */
 export function buildGroupPage(input: {
   callerId: string;
@@ -145,7 +173,7 @@ export function buildGroupPage(input: {
     occasions: homeOccasions(input.upcoming, callerId)
       .filter((o) => (o.kind === "group_date" ? o.groupId === group.id : occasionInvolvesAny(o, memberIds)))
       .map((o) => ({
-        ...shoppingOccasion(o, shoppingPeople(o, callerId, byGroup, input.profiles), views),
+        ...shoppingOccasion(o, shoppingPeople(o, callerId, byGroup, input.profiles), views, callerId),
         change: change(o),
       })),
   };
