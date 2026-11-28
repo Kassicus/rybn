@@ -174,8 +174,11 @@ export default async function GroupDetailPage({
           <NewGroupDateButton groupId={group.id} members={dateMembers} />
         </div>
         {groupOccasions.length > 0 ? (
+          // Every one of them, not the list's first five: this is the group's
+          // calendar, and a group date is edited from its own row.
           <UpcomingOccasions
             occasions={groupOccasions}
+            limit={groupOccasions.length}
             viewerId={userId}
             manageGroupDates
             members={dateMembers}

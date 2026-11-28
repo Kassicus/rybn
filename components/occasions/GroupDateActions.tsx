@@ -167,9 +167,12 @@ export function GroupDateActions({
           {/* Backdrop */}
           <div className="fixed inset-0 z-40 bg-black/50" onClick={close} />
 
-          {/* Modal */}
+          {/* Modal. At most nine tenths of the screen tall, as
+              WishlistItemSettings' is: past that its contents scroll, so
+              Cancel and Save changes stay in reach however many members the
+              group has. */}
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="w-full max-w-md space-y-4 rounded-lg border border-light-border bg-light-background p-6">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-4 rounded-lg border border-light-border bg-light-background p-6">
               <div className="flex items-start justify-between">
                 <div>
                   <Heading level="h3">Edit occasion</Heading>

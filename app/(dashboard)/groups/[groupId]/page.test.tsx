@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
 
 /**
@@ -110,5 +110,52 @@ describe("the group's page, who a date is for", () => {
   it("says who the date is for on its row", async () => {
     await showPage();
     expect(screen.getByText("Dad's Birthday").nextElementSibling?.textContent).toMatch(/ · For Dad · Rivera Family$/);
+  });
+});
+
+const birthdayOf = (celebrantId: string, username: string, displayName: string, occasionDate: string): UpcomingOccasion => ({
+  occasionId: null,
+  kind: "birthday",
+  name: null,
+  occasionDate,
+  celebrantId,
+  celebrantUsername: username,
+  celebrantDisplayName: displayName,
+  groupId: null,
+  groupName: null,
+  partnerId: null,
+  partnerUsername: null,
+  partnerDisplayName: null,
+  forPeople: null,
+});
+
+const groupDate = (occasionId: string, name: string, occasionDate: string): UpcomingOccasion => ({
+  ...dadsBirthday,
+  occasionId,
+  name,
+  occasionDate,
+  forPeople: null,
+});
+
+describe("the group's page, every date on its calendar", () => {
+  it("lists every upcoming occasion of the group, more than five, so the last, a group date, can still be edited", async () => {
+    // Seven, in date order: two members' birthdays and five of the group's dates. The website offers the pencil on
+    // every group date and the save decides who may change it.
+    getUpcomingOccasions.mockResolvedValue({
+      data: [
+        birthdayOf(SAM, "sam", "Sam", "2026-12-05"),
+        groupDate("0a1b2c3d-1111-4a4a-8b8b-000000000001", "Christmas", "2026-12-25"),
+        dadsBirthday,
+        birthdayOf(MOM, "maria", " ", "2027-03-10"),
+        groupDate("0a1b2c3d-1111-4a4a-8b8b-000000000002", "Family Reunion", "2027-04-12"),
+        groupDate("0a1b2c3d-1111-4a4a-8b8b-000000000003", "Spring Picnic", "2027-05-02"),
+        groupDate("0a1b2c3d-1111-4a4a-8b8b-000000000004", "Sam's Recital", "2027-06-14"),
+      ],
+    });
+    await showPage();
+    const rows = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(rows).toHaveLength(7);
+    fireEvent.click(within(rows[6]).getByRole("button", { name: "Edit Sam's Recital" }));
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Sam's Recital");
   });
 });
