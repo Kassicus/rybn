@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dateIsFor, forLabel, isForChosenPeople, isOnlyForCaller, personName } from "./audience";
+import { dateIsFor, forLabel, isForChosenPeople, isOnlyForCaller, personName, soleChosenPerson } from "./audience";
 import type { OccasionPerson } from "./display";
 
 const dad = { id: "d", username: "luis", displayName: "Dad" };
@@ -37,4 +37,9 @@ describe("who a date is for", () => {
     forLabel(date([dad, gran, mom]), "g"),
     forLabel({ kind: "birthday", forPeople: null }, "d"),
   ]).toEqual(["For you, Dad and 2 others", "For you, Dad and Mom", null]));
+  it("the one person of a date for chosen people that lists exactly one, else nobody", () => expect([
+    soleChosenPerson(date([dad])), soleChosenPerson(date(null)), soleChosenPerson({ kind: "birthday", forPeople: null }),
+    soleChosenPerson({ kind: "anniversary", forPeople: null }), soleChosenPerson(date([])), soleChosenPerson(date([dad, gran])),
+    soleChosenPerson(date([dad, gran, mom])),
+  ]).toEqual([dad, null, null, null, null, null, null]));
 });

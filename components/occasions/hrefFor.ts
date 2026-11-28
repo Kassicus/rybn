@@ -1,5 +1,5 @@
 import { isOccasionFor } from "@/lib/occasions/celebrant";
-import { isForChosenPeople } from "@/lib/occasions/audience";
+import { soleChosenPerson } from "@/lib/occasions/audience";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
 
 /**
@@ -26,20 +26,16 @@ import type { UpcomingOccasion } from "@/lib/occasions/display";
  * `/wishlist/user/<their partner>` -- their own anniversary linking to
  * somebody else's list.
  *
- * Extracted from UpcomingOccasions.tsx so it can be unit tested: this repo's
- * vitest config collects `*.test.ts` only, and there is no React testing
- * library to exercise the component. Same split, for the same reason, as
- * whenLabel.ts.
+ * Extracted from UpcomingOccasions.tsx so it can be unit tested. Same split,
+ * for the same reason, as whenLabel.ts.
  */
 export function hrefFor(
   o: UpcomingOccasion,
   viewerId: string | null
 ): string {
   if (o.kind === "group_date") {
-    const people = isForChosenPeople(o) ? o.forPeople ?? [] : [];
-    if (people.length === 1 && people[0].id !== viewerId) {
-      return `/wishlist/user/${people[0].id}`;
-    }
+    const one = soleChosenPerson(o);
+    if (one && one.id !== viewerId) return `/wishlist/user/${one.id}`;
     if (o.groupId) return `/groups/${o.groupId}`;
   }
   if (o.celebrantId) {

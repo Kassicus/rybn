@@ -36,6 +36,13 @@ export function isOnlyForCaller(o: Audience, callerId: string): boolean {
   return people !== null && people.length === 1 && people[0].id === callerId;
 }
 
+/** The one person still listed on a group's date for chosen people; null when it lists none or more than one, for a
+ *  date for everyone, and for a birthday or anniversary. */
+export function soleChosenPerson(o: Audience): OccasionPerson | null {
+  const people = o.kind === "group_date" ? o.forPeople : null;
+  return people !== null && people.length === 1 ? people[0] : null;
+}
+
 /** "A", "A and B", "A, B and C"; more than three, the first two and how many others. */
 function joinNames(names: string[]): string {
   if (names.length > 3) return `${names[0]}, ${names[1]} and ${names.length - 2} others`;
