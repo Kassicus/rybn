@@ -14,7 +14,9 @@ import { formatMonthDay } from "@/lib/utils/dates";
 import { Heading, Text } from "@/components/ui/text";
 import { BreadcrumbSetter } from "@/components/layout/BreadcrumbSetter";
 import { SortableWishlistItems } from "@/components/wishlist/SortableWishlistItems";
-import { Gift, Eye, Users, Lock, Cake, Heart } from "lucide-react";
+import { Gift, Eye, Users, Lock, Cake, Heart, User } from "lucide-react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 import { getUserId } from "@/lib/auth/require-auth";
@@ -245,37 +247,50 @@ export default async function UserWishlistPage({
           { label: `${displayName}'s Wishlist`, href: `/wishlist/user/${userId}` },
         ]}
       />
-      {/* User Header */}
-      <div className="flex items-center gap-4">
-        <Avatar className="w-16 h-16">
-          {targetUser.avatar_url && <AvatarImage src={targetUser.avatar_url} />}
-          <AvatarFallback>
-            {(targetUser.display_name || targetUser.username || "?")
-              .charAt(0)
-              .toUpperCase()}
-          </AvatarFallback>
-        </Avatar>
-        <div>
-          <Heading level="h1">
-            {displayName}&apos;s Wishlist
-          </Heading>
-          {targetUser.username && targetUser.display_name && (
-            <Text variant="secondary">@{targetUser.username}</Text>
-          )}
-          {theirOccasion && TheirOccasionIcon && (
-            <div className="mt-1 flex items-center gap-1.5">
-              <TheirOccasionIcon className="h-4 w-4 text-primary" />
-              <Text variant="secondary" size="sm">
-                {occasionLabel(theirOccasion)} is{" "}
-                <RelativeWhen
-                  occasionDate={theirOccasion.occasionDate}
-                  serverLabel={whenLabel(daysUntil(theirOccasion.occasionDate))}
-                />{" "}
-                ({formatMonthDay(theirOccasion.occasionDate)})
-              </Text>
-            </div>
-          )}
+      {/* User Header. The Profile button sits under the name on phones and
+          beside it from `sm` up: next to a 64px avatar, a long name and a
+          labelled button do not share a 375px row. */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-4">
+          <Avatar className="w-16 h-16">
+            {targetUser.avatar_url && <AvatarImage src={targetUser.avatar_url} />}
+            <AvatarFallback>
+              {(targetUser.display_name || targetUser.username || "?")
+                .charAt(0)
+                .toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div>
+            <Heading level="h1">
+              {displayName}&apos;s Wishlist
+            </Heading>
+            {targetUser.username && targetUser.display_name && (
+              <Text variant="secondary">@{targetUser.username}</Text>
+            )}
+            {theirOccasion && TheirOccasionIcon && (
+              <div className="mt-1 flex items-center gap-1.5">
+                <TheirOccasionIcon className="h-4 w-4 text-primary" />
+                <Text variant="secondary" size="sm">
+                  {occasionLabel(theirOccasion)} is{" "}
+                  <RelativeWhen
+                    occasionDate={theirOccasion.occasionDate}
+                    serverLabel={whenLabel(daysUntil(theirOccasion.occasionDate))}
+                  />{" "}
+                  ({formatMonthDay(theirOccasion.occasionDate)})
+                </Text>
+              </div>
+            )}
+          </div>
         </div>
+        {/* Their sizes and preferences are on their profile, and their profile
+            links back here. The same button a group's members list gives
+            each person. */}
+        <Link href={`/profile/${userId}`} className="shrink-0 self-start sm:self-auto">
+          <Button variant="secondary" size="small">
+            <User className="w-4 h-4" />
+            Profile
+          </Button>
+        </Link>
       </div>
 
       {/* Visibility indicator */}

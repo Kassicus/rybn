@@ -55,7 +55,14 @@ export default async function UserProfilePage({
           { label: `${displayName}'s Profile`, href: `/profile/${userId}` },
         ]}
       />
-      <ProfileHeader profile={profileData} isOwnProfile={false} />
+      {/* The way on to their wishlist. Without it this page was a dead end:
+          a search for a person landed here, and their wishlist was back
+          through the dashboard and their group. */}
+      <ProfileHeader
+        profile={profileData}
+        isOwnProfile={false}
+        wishlistHref={`/wishlist/user/${userId}`}
+      />
 
       {/* Visibility indicator */}
       <div className="p-3 rounded bg-primary-50 border border-primary-200">
