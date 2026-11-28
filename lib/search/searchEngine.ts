@@ -73,8 +73,14 @@ export async function searchSite(query: string): Promise<SearchResult[]> {
             metadata: {
               avatar_url: person.avatar_url,
               shared_groups: sharedGroups.length,
+              // The second place a person's row leads; see `url` below.
+              profile_url: `/profile/${person.id}`,
             },
-            url: `/profile/${person.id}`,
+            // Their wishlist, not their profile: on a gift site that is what
+            // a search for a person is nearly always after, and the profile
+            // page used to be a dead end on the way to it. The row offers the
+            // profile beside it (SearchResultItem).
+            url: `/wishlist/user/${person.id}`,
             relevanceScore,
           });
         }

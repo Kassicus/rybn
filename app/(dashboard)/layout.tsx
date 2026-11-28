@@ -10,6 +10,8 @@ import { getActiveDateReminders } from "@/lib/actions/date-reminders";
 import { getMyAnniversaryLinks } from "@/lib/actions/anniversary-links";
 import { unreadCount } from "@/lib/notifications/unread";
 import { getMyProfile } from "@/lib/actions/profile";
+import { getMyGroups } from "@/lib/actions/groups";
+import { navGroups } from "@/components/layout/navLinks";
 
 export default async function DashboardLayout({
   children,
@@ -40,11 +42,13 @@ export default async function DashboardLayout({
   // the row therefore ensure it themselves; getMyProfile() does.
   await ensureProfile();
 
-  // Get active date reminders for the user, and every anniversary link they
-  // are part of -- run together since neither depends on the other.
-  const [{ data: reminders }, linksResult] = await Promise.all([
+  // Get active date reminders for the user, every anniversary link they are
+  // part of, and the groups they are in for the top bar's Groups menu -- run
+  // together since none depends on another. All three only read.
+  const [{ data: reminders }, linksResult, { data: groups }] = await Promise.all([
     getActiveDateReminders(),
     getMyAnniversaryLinks(),
+    getMyGroups(),
   ]);
   // getMyAnniversaryLinks()'s error branch carries no `data` key at all (see
   // its own return type), so this cannot be destructured the way reminders
@@ -69,6 +73,11 @@ export default async function DashboardLayout({
         user={user}
         profile={profile}
         notificationCount={unreadCount(reminders, links)}
+        // navGroups() keeps each group's id, name and type. TopBar is a client
+        // component, so anything more -- getMyGroups() also answers the invite
+        // code -- would be written into every signed-in page.
+        groups={navGroups(groups)}
+        viewerId={userId}
       />
       <BreadcrumbProvider>
         <main className="flex-1 px-4 py-6 md:px-8 md:py-8 container mx-auto max-w-screen-2xl">

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Edit } from "lucide-react";
+import { Edit, Gift } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/text";
@@ -13,9 +13,14 @@ interface ProfileHeaderProps {
     avatar_url?: string | null;
   };
   isOwnProfile: boolean;
+  /**
+   * Where this person's wishlist is, on somebody else's profile. The header
+   * then links to it, in the place the viewer's own profile has Edit Profile.
+   */
+  wishlistHref?: string;
 }
 
-export function ProfileHeader({ profile, isOwnProfile }: ProfileHeaderProps) {
+export function ProfileHeader({ profile, isOwnProfile, wishlistHref }: ProfileHeaderProps) {
   const displayName = profile.display_name || profile.username;
   const avatarFallback = displayName.charAt(0).toUpperCase();
 
@@ -45,6 +50,15 @@ export function ProfileHeader({ profile, isOwnProfile }: ProfileHeaderProps) {
           <Button variant="secondary" size="small">
             <Edit className="w-4 h-4 mr-2" />
             Edit Profile
+          </Button>
+        </Link>
+      )}
+      {!isOwnProfile && wishlistHref && (
+        // The same button a group's members list gives each person.
+        <Link href={wishlistHref} className="shrink-0">
+          <Button variant="secondary" size="small">
+            <Gift className="w-4 h-4" />
+            Wishlist
           </Button>
         </Link>
       )}

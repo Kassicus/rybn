@@ -4,6 +4,8 @@ import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Search, Bell, User, LogOut, Settings, Menu } from "lucide-react";
 import { MobileDrawer } from "@/components/layout/MobileDrawer";
+import { MainNav } from "@/components/layout/MainNav";
+import type { NavGroup } from "@/components/layout/navLinks";
 import { Logo } from "@/components/vibe/Logo";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SearchBar } from "@/components/search/SearchBar";
@@ -25,9 +27,13 @@ interface TopBarProps {
    * have.
    */
   notificationCount?: number;
+  /** The groups the viewer is in, for the Groups menu of the page links. */
+  groups: NavGroup[];
+  /** Who is signed in, so that menu can leave them out of their own groups' people. */
+  viewerId: string;
 }
 
-export function TopBar({ user, profile, notificationCount = 0 }: TopBarProps) {
+export function TopBar({ user, profile, notificationCount = 0, groups, viewerId }: TopBarProps) {
   const router = useRouter();
   const { signOut } = useClerk();
   const [showSearch, setShowSearch] = useState(false);
@@ -57,12 +63,15 @@ export function TopBar({ user, profile, notificationCount = 0 }: TopBarProps) {
     <>
       <header className="sticky top-0 z-40 w-full border-b border-light-border bg-light-background/95 backdrop-blur supports-[backdrop-filter]:bg-light-background/60">
       <div className="container flex h-16 items-center justify-between px-4 mx-auto max-w-screen-2xl">
-        {/* Left: Hamburger + Logo */}
-        <div className="flex items-center gap-2 md:gap-6">
-          {/* Mobile hamburger menu */}
+        {/* Left: Hamburger + Logo + page links */}
+        <div className="flex items-center gap-2 lg:gap-6">
+          {/* Menu button, wherever the page links below do not show: phones as
+              before, and now also the widths between a phone and `lg`, which
+              used to have no way to another page but the dashboard. It opens
+              the same drawer either way. */}
           <button
             onClick={() => setShowMobileNav(true)}
-            className="md:hidden p-2 rounded-lg hover:bg-light-background-hover transition-colors"
+            className="lg:hidden p-2 rounded-lg hover:bg-light-background-hover transition-colors"
             aria-label="Open menu"
           >
             <Menu className="w-5 h-5 text-light-text-secondary" />
@@ -74,10 +83,15 @@ export function TopBar({ user, profile, notificationCount = 0 }: TopBarProps) {
           >
             <Logo width={150} height={60} className="h-10 w-auto" />
           </button>
+
+          {/* Page links, from `lg` up: five entries and a usable search box do
+              not fit beside each other in less. */}
+          <MainNav groups={groups} viewerId={viewerId} className="hidden lg:flex" />
         </div>
 
-        {/* Center: Search */}
-        <div className="flex-1 max-w-md mx-8 hidden md:block">
+        {/* Center: Search. The margin narrows at `lg`, where the page links
+            first take their room, and widens again once there is room. */}
+        <div className="flex-1 min-w-0 max-w-md mx-8 lg:mx-4 xl:mx-8 hidden md:block">
           <SearchBar placeholder="Search wishlists, groups, gifts, people..." />
         </div>
 
