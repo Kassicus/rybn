@@ -113,10 +113,10 @@ export async function tagItemForMyOccasion(
  * The same lookup reads whether the date is for chosen people and who they
  * are, and the date is taken only when dateIsFor() (lib/occasions/
  * audience.ts) answers that it is for the caller: a date for everyone, or one
- * whose chosen people include them. That is the rule taggableOccasions()
- * offers dates by (lib/occasions/taggable.ts), so this takes exactly the
- * group dates the tag picker offers. A date for chosen people none of whom is
- * still in the group is for nobody, and is not taken.
+ * whose chosen people include them. That is the same rule the tag picker
+ * offers a group's dates by (taggableOccasions(), lib/occasions/taggable.ts).
+ * A date for chosen people none of whom is still in the group is for nobody,
+ * and is not taken.
  *
  * One generic message covers a nonexistent id, the wrong kind, a real
  * group_date the caller cannot see, a date for other people, and a date for
