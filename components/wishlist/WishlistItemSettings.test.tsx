@@ -13,6 +13,15 @@ vi.mock("@/lib/actions/wishlist", () => ({
   updateWishlistItem: (id: string, data: unknown) => updateWishlistItem(id, data),
   deleteWishlistItem: vi.fn(),
 }));
+// No occasions to choose from, so a save is never asked about: ./WishlistItemSettings.occasions.test.tsx has the tests
+// of that.
+vi.mock("@/lib/actions/item-occasions", () => ({
+  getTagChoices: () => Promise.resolve({ data: [] }),
+  getTagsForItems: () => Promise.resolve({ data: {} }),
+  tagItemForMyOccasion: vi.fn(),
+  tagItemForGroupDate: vi.fn(),
+  untagItem: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));

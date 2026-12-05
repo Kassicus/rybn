@@ -1,7 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   chipOccasions,
+  lacksOccasion,
+  occasionChoiceKey,
+  planOccasionChanges,
   taggableOccasions,
+  tickedKeysFor,
   untaggedOccasions,
   resolveTagTarget,
   resolveTaggedChips,
@@ -246,5 +250,91 @@ describe("resolveTaggedChips", () => {
     expect(resolveTaggedChips(["occ-theirs"], [theirs], USER)).toEqual([
       { occasionId: "occ-theirs", label: "Past occasion", dateLabel: null },
     ]);
+  });
+});
+
+// The item forms (the add page and the edit dialog) offer the choices as boxes to tick, and ask before saving an item
+// that would be tagged for none of them.
+describe("occasionChoiceKey", () => {
+  it("is the occasion's row when it has one, and its kind while it has none", () => {
+    expect(occasionChoiceKey(groupDate({ occasionId: "occ-1" }))).toBe("occ-1");
+    expect(occasionChoiceKey(birthday({ occasionId: "occ-bday-2026" }))).toBe("occ-bday-2026");
+    expect(occasionChoiceKey(birthday())).toBe("birthday");
+    expect(occasionChoiceKey(birthday({ kind: "anniversary" }))).toBe("anniversary");
+  });
+});
+
+describe("tickedKeysFor", () => {
+  it("ticks the choices the item is tagged for, and no other", () => {
+    const xmas = groupDate({ occasionId: "occ-xmas" });
+    const easter = groupDate({ occasionId: "occ-easter", name: "Easter" });
+    expect(tickedKeysFor([birthday(), xmas, easter], ["occ-easter", "occ-stale"])).toEqual(["occ-easter"]);
+  });
+
+  it("never ticks a birthday with no row yet: nothing can be tagged for it until it has one", () => {
+    expect(tickedKeysFor([birthday()], ["birthday", "occ-1"])).toEqual([]);
+  });
+});
+
+describe("lacksOccasion", () => {
+  const choices = [birthday(), groupDate({ occasionId: "occ-xmas" })];
+
+  it("is so when there are occasions to choose from and none is ticked", () => {
+    expect(lacksOccasion(choices, [], [])).toBe(true);
+  });
+
+  it("is not once one is ticked, with a row or without", () => {
+    expect(lacksOccasion(choices, ["occ-xmas"], [])).toBe(false);
+    expect(lacksOccasion(choices, ["birthday"], [])).toBe(false);
+  });
+
+  it("is so when the only tick is for something that is not a choice", () => {
+    expect(lacksOccasion(choices, ["occ-gone"], [])).toBe(true);
+  });
+
+  it("is so for an item whose only tags were unticked", () => {
+    expect(lacksOccasion(choices, [], ["occ-xmas"])).toBe(true);
+  });
+
+  it("is not for an item that keeps a tag outside the choices, such as one whose date has passed", () => {
+    expect(lacksOccasion(choices, [], ["occ-last-xmas"])).toBe(false);
+  });
+
+  it("is not when there is nothing to choose from", () => {
+    expect(lacksOccasion([], [], [])).toBe(false);
+  });
+
+  it("is not while the choices are unknown", () => {
+    expect(lacksOccasion(null, [], [])).toBe(false);
+  });
+});
+
+describe("planOccasionChanges", () => {
+  const mine = birthday();
+  const xmas = groupDate({ occasionId: "occ-xmas" });
+  const easter = groupDate({ occasionId: "occ-easter", name: "Easter" });
+  const choices = [mine, xmas, easter];
+
+  it("adds every ticked choice the item is not tagged for, one with no row yet among them", () => {
+    expect(planOccasionChanges(choices, ["birthday", "occ-xmas"], [])).toEqual({ add: [mine, xmas], remove: [] });
+  });
+
+  it("removes the tag of a choice that is no longer ticked", () => {
+    expect(planOccasionChanges(choices, ["occ-easter"], ["occ-xmas", "occ-easter"])).toEqual({
+      add: [],
+      remove: ["occ-xmas"],
+    });
+  });
+
+  it("leaves a tag outside the choices as it is", () => {
+    expect(planOccasionChanges(choices, [], ["occ-last-xmas"])).toEqual({ add: [], remove: [] });
+  });
+
+  it("changes nothing when the ticks are the item's tags", () => {
+    expect(planOccasionChanges(choices, ["occ-xmas"], ["occ-xmas"])).toEqual({ add: [], remove: [] });
+  });
+
+  it("ignores a tick for something that is not a choice", () => {
+    expect(planOccasionChanges(choices, ["occ-gone"], [])).toEqual({ add: [], remove: [] });
   });
 });

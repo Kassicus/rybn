@@ -135,6 +135,89 @@ export function resolveTagTarget(occasion: UpcomingOccasion): TagTarget | null {
   return { via: "my", kind: occasion.kind };
 }
 
+/*
+ * The item forms -- the add page and the edit dialog -- offer taggableOccasions()
+ * as boxes to tick (components/wishlist/ItemOccasionPicker.tsx), write the
+ * tags when the item is saved, and ask first before saving an item that would
+ * be tagged for nothing (components/wishlist/NoOccasionWarning.tsx). The four
+ * functions below are their rules.
+ */
+
+/**
+ * What a choice is ticked by: its occasion's row, or its kind while it has
+ * none. Only the caller's own never-materialized birthday or anniversary
+ * lacks a row, and there is at most one of each among the choices, so the
+ * kind alone tells them apart -- the same key ItemOccasionTags' select uses.
+ */
+export function occasionChoiceKey(occasion: UpcomingOccasion): string {
+  return occasion.occasionId ?? occasion.kind;
+}
+
+/**
+ * The keys of the choices an item is already tagged for: what an edit starts
+ * with ticked. A choice with no row yet is never among them -- a tag names a
+ * row, so nothing is tagged for it until tagItemForMyOccasion() has made one.
+ */
+export function tickedKeysFor(
+  choices: UpcomingOccasion[],
+  taggedOccasionIds: string[]
+): string[] {
+  return choices
+    .filter((o) => o.occasionId !== null && taggedOccasionIds.includes(o.occasionId))
+    .map(occasionChoiceKey);
+}
+
+/**
+ * Whether a save should stop and ask first: there are occasions to choose
+ * from, and the item as it would be saved is tagged for none.
+ *
+ * Not while the choices are unknown (null: still loading, or the load
+ * failed) and not when there are none -- nobody is asked to pick from
+ * nothing. A tag outside the choices (one whose date has passed, or a date no
+ * longer offered to this person) stays on the item whatever is ticked here
+ * (planOccasionChanges() below), so an item that has one is still tagged for
+ * something and is not asked about.
+ */
+export function lacksOccasion(
+  choices: UpcomingOccasion[] | null,
+  tickedKeys: string[],
+  taggedOccasionIds: string[]
+): boolean {
+  if (choices === null || choices.length === 0) return false;
+  if (choices.some((o) => tickedKeys.includes(occasionChoiceKey(o)))) return false;
+  const offeredIds = choices.map((o) => o.occasionId);
+  return taggedOccasionIds.every((id) => offeredIds.includes(id));
+}
+
+export interface OccasionChanges {
+  /** Choices ticked that the item is not tagged for yet, in the order offered. */
+  add: UpcomingOccasion[];
+  /** The occasion ids of the choices the item is tagged for that are no longer ticked. */
+  remove: string[];
+}
+
+/**
+ * What a save has to write to make an item's tags match the ticks. Only the
+ * choices are ever touched: a tag for anything else was not offered as a box,
+ * so it was not the person's to untick, and it stays.
+ */
+export function planOccasionChanges(
+  choices: UpcomingOccasion[],
+  tickedKeys: string[],
+  taggedOccasionIds: string[]
+): OccasionChanges {
+  const isTagged = (o: UpcomingOccasion) =>
+    o.occasionId !== null && taggedOccasionIds.includes(o.occasionId);
+  const isTicked = (o: UpcomingOccasion) => tickedKeys.includes(occasionChoiceKey(o));
+
+  return {
+    add: choices.filter((o) => isTicked(o) && !isTagged(o)),
+    remove: choices.flatMap((o) =>
+      o.occasionId !== null && isTagged(o) && !isTicked(o) ? [o.occasionId] : []
+    ),
+  };
+}
+
 export interface ResolvedTagChip {
   occasionId: string;
   label: string;

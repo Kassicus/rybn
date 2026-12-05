@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -28,9 +28,15 @@ import {
 } from "@/lib/wishlist/privacy-choice";
 import { cn } from "@/lib/utils";
 import { ItemDetailsField, detailError } from "@/components/wishlist/ItemDetailsField";
+import { ItemOccasionPicker } from "@/components/wishlist/ItemOccasionPicker";
+import { NoOccasionWarning } from "@/components/wishlist/NoOccasionWarning";
+import { useItemOccasions } from "@/components/wishlist/useItemOccasions";
 import type { ShownDetail } from "@/lib/wishlist/details";
 
 const PRIORITIES = Object.keys(PRIORITY_INFO) as Array<keyof typeof PRIORITY_INFO>;
+
+/** "A", "A and B", "A, B, and C". */
+const NAMES = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 
 export default function AddWishlistItemPage() {
   const router = useRouter();
@@ -81,7 +87,23 @@ export default function AddWishlistItemPage() {
     setValue("restrict_to_group", stored.restrictToGroup, { shouldDirty: true });
   };
 
-  const onSubmit = async (data: WishlistItemFormData) => {
+  // "For an occasion": what the item may be tagged for, as boxes to tick. The
+  // tags are written once the item exists (useItemOccasions).
+  const occasions = useItemOccasions();
+  const occasionBoxes = useRef<HTMLDivElement>(null);
+  // The form as "Add to wishlist" found it, tagged for nothing: held while the
+  // person is asked whether to pick an occasion first (NoOccasionWarning).
+  const [heldForOccasion, setHeldForOccasion] = useState<WishlistItemFormData | null>(null);
+  // The item was added but a tag was refused: the names of those occasions.
+  // From then on the page offers the wishlist, never a second add.
+  const [untagged, setUntagged] = useState<string[] | null>(null);
+
+  const goToWishlist = () => {
+    router.push("/wishlist");
+    router.refresh();
+  };
+
+  const save = async (data: WishlistItemFormData) => {
     setIsLoading(true);
     setError(null);
 
@@ -90,10 +112,38 @@ export default function AddWishlistItemPage() {
     if (result.error) {
       setError(result.error);
       setIsLoading(false);
-    } else {
-      router.push("/wishlist");
-      router.refresh();
+      return;
     }
+
+    const itemId = result.data?.id;
+    const missed = itemId ? await occasions.write(itemId) : [];
+    if (missed.length > 0) {
+      setUntagged(missed);
+      setIsLoading(false);
+      return;
+    }
+
+    goToWishlist();
+  };
+
+  // Reached only with a form that may be saved: a missing title is said first.
+  const onSubmit = async (data: WishlistItemFormData) => {
+    if (occasions.lacksOccasion) {
+      setHeldForOccasion(data);
+      return;
+    }
+    await save(data);
+  };
+
+  const pickAnOccasion = () => {
+    setHeldForOccasion(null);
+    occasionBoxes.current?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus();
+  };
+
+  const addAnyway = () => {
+    const data = heldForOccasion;
+    setHeldForOccasion(null);
+    if (data) void save(data);
   };
 
   return (
@@ -274,29 +324,76 @@ export default function AddWishlistItemPage() {
           />
         </FormSection>
 
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-light-border bg-light-background/95 p-4 backdrop-blur sm:static sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
-          <div className="mx-auto flex max-w-2xl gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              size="large"
-              className="flex-1 sm:flex-none"
-              onClick={() => router.push("/wishlist")}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="large"
-              className="flex-1 sm:flex-none"
-              loading={isLoading}
-            >
-              Add to wishlist
-            </Button>
+        <FormSection
+          title="For an occasion"
+          description="The holiday or occasion you would like this for. Tick as many as fit."
+        >
+          <div ref={occasionBoxes}>
+            <ItemOccasionPicker
+              choices={occasions.choices}
+              failed={occasions.failed}
+              tickedKeys={occasions.tickedKeys}
+              onChange={occasions.setTickedKeys}
+            />
           </div>
+        </FormSection>
+
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-light-border bg-light-background/95 p-4 backdrop-blur sm:static sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+          {untagged ? (
+            // The item exists. Adding again would make a second one, so the
+            // only way on is to the wishlist, where its card can be tagged.
+            <div className="mx-auto flex max-w-2xl flex-col gap-3">
+              <div
+                role="alert"
+                className="rounded-md border border-gold-ink/40 bg-gold-tint p-3"
+              >
+                <Text size="sm">
+                  Your item was added, but it could not be tagged for {NAMES.format(untagged)}.
+                  You can tag it from your wishlist.
+                </Text>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="large"
+                className="sm:self-start"
+                onClick={goToWishlist}
+              >
+                Go to my wishlist
+              </Button>
+            </div>
+          ) : (
+            <div className="mx-auto flex max-w-2xl gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                size="large"
+                className="flex-1 sm:flex-none"
+                onClick={() => router.push("/wishlist")}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="large"
+                className="flex-1 sm:flex-none"
+                loading={isLoading}
+              >
+                Add to wishlist
+              </Button>
+            </div>
+          )}
         </div>
       </form>
+
+      {heldForOccasion && (
+        <NoOccasionWarning
+          saveAnyway="Add anyway"
+          onChoose={pickAnOccasion}
+          onSaveAnyway={addAnyway}
+        />
+      )}
     </div>
   );
 }
