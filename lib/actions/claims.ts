@@ -181,6 +181,13 @@ export async function claimItem(
  * an unclaim that finds nothing is not exceptional, so { ok: false } is the
  * right shape, not { error }.
  *
+ * An item marked purchased is freed by the same call: release_wishlist_claim()
+ * takes the purchased mark off together with the claim it was made under
+ * (20261205000000_release_frees_a_bought_item.sql), so the item is never left
+ * purchased with nobody holding it, which nobody could then claim or un-mark.
+ * ClaimActions asks before it unclaims a purchased item. The app's own release
+ * refuses one instead, before it calls this.
+ *
  * Either way the item's gift then leaves the caller's tracker, while it is
  * still at the first step; one that has moved on is kept. The app's own
  * release (lib/mobile/claim-live.ts) calls this and then looks for the gift
