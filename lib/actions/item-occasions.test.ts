@@ -29,6 +29,13 @@ vi.mock("@/lib/auth/require-auth", () => ({
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+// getTagChoices reads the caller's upcoming occasions through the one shared reader; its own tests are in
+// ./occasions.test.ts.
+const getUpcomingOccasions = vi.fn();
+vi.mock("./occasions", () => ({
+  getUpcomingOccasions: (daysAhead: number) => getUpcomingOccasions(daysAhead),
+}));
+
 const callOrder: string[] = [];
 const rpc = vi.fn();
 const fromSpy = vi.fn();
@@ -105,7 +112,9 @@ const {
   tagItemForGroupDate,
   untagItem,
   getTagsForItems,
+  getTagChoices,
 } = await import("./item-occasions");
+const { IDS, SAM, world } = await import("@/lib/mobile/test-shopping");
 
 const USER_ID = "user-id-1";
 const ITEM_ID = "item-id-1";
@@ -515,5 +524,44 @@ describe("getTagsForItems", () => {
 
     expect(result).toEqual({ error: "Not authenticated" });
     expect(fromSpy).not.toHaveBeenCalled();
+  });
+});
+
+// What the item forms offer to tick. The test world's upcoming occasions: Sam's birthday (no row yet), Christmas 2026
+// (for everyone), Mom's birthday, Priya's birthday, and Dad's Birthday (a date of Rivera Family for Dad).
+describe("getTagChoices", () => {
+  it("answers what the caller may tag an item for in the year ahead, in the order the reader gave", async () => {
+    const w = world();
+    getUserId.mockResolvedValue(SAM);
+    getUpcomingOccasions.mockResolvedValue({ data: w.upcoming });
+
+    const result = await getTagChoices();
+
+    expect(getUpcomingOccasions).toHaveBeenCalledWith(365);
+    expect("data" in result && result.data.map((o) => o.occasionId)).toEqual([null, IDS.xmas]);
+    expect("data" in result && result.data.map((o) => o.kind)).toEqual(["birthday", "group_date"]);
+  });
+
+  it("never answers another person's birthday, nor a date for other people", async () => {
+    const w = world();
+    getUserId.mockResolvedValue(w.people.dad.id);
+    getUpcomingOccasions.mockResolvedValue({ data: w.upcoming });
+
+    const result = await getTagChoices();
+
+    expect("data" in result && result.data.map((o) => o.occasionId)).toEqual([IDS.xmas, IDS.dadBirthday]);
+  });
+
+  it("answers the reader's own sentence when the occasions could not be read", async () => {
+    getUpcomingOccasions.mockResolvedValue({ error: "Failed to load upcoming occasions." });
+
+    expect(await getTagChoices()).toEqual({ error: "Failed to load upcoming occasions." });
+  });
+
+  it("returns Not authenticated when signed out, without reading anything", async () => {
+    getUserId.mockResolvedValue(null);
+
+    expect(await getTagChoices()).toEqual({ error: "Not authenticated" });
+    expect(getUpcomingOccasions).not.toHaveBeenCalled();
   });
 });
