@@ -156,3 +156,55 @@ describe.each(["card", "detail"] as const)("claiming from the %s", (variant) => 
     expect(screen.queryByText(/Added to your Gift Tracker/)).toBeNull();
   });
 });
+
+/**
+ * Unclaiming an item marked purchased frees it for somebody else: the release takes the purchased mark off with the
+ * claim (release_wishlist_claim). That gives up the record that it was bought, so the person is asked first, and only
+ * then.
+ */
+describe.each(["card", "detail"] as const)("unclaiming a purchased item from the %s", (variant) => {
+  const unclaimButton = () => screen.getByRole("button", { name: /Unclaim/ });
+  let confirm: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    confirm = vi.spyOn(window, "confirm");
+  });
+
+  afterEach(() => {
+    confirm.mockRestore();
+  });
+
+  it("asks first, and releases nothing when the person says no", async () => {
+    confirm.mockReturnValue(false);
+    render(buttons(variant, ME, { purchased: true }));
+
+    fireEvent.click(unclaimButton());
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatch(/purchased/i);
+    // Nothing was sent, and nothing reads as though it had been.
+    await waitFor(() => expect(unclaimButton()).toHaveProperty("disabled", false));
+    expect(releaseClaim).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("releases the claim once the person says yes", async () => {
+    confirm.mockReturnValue(true);
+    render(buttons(variant, ME, { purchased: true }));
+
+    fireEvent.click(unclaimButton());
+
+    await waitFor(() => expect(releaseClaim).toHaveBeenCalledWith(ITEM_ID));
+    expect(releaseClaim).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+
+  it("asks nothing for an item that is not marked purchased", async () => {
+    render(buttons(variant, ME, { purchased: false }));
+
+    fireEvent.click(unclaimButton());
+
+    await waitFor(() => expect(releaseClaim).toHaveBeenCalledWith(ITEM_ID));
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});

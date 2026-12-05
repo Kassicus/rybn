@@ -1485,8 +1485,11 @@ export type Database = {
       }
       // Releases the CALLER's own active claim on p_item_id. Returns false
       // (not an error) when there was nothing to release -- an unclaim that
-      // finds nothing is not exceptional. SECURITY DEFINER
-      // (20260911100002_claim_rpcs.sql).
+      // finds nothing is not exceptional. When it releases a claim it also
+      // takes the item's purchased mark off, so a bought item is freed rather
+      // than left bought with nobody holding it. SECURITY DEFINER
+      // (20260911100002_claim_rpcs.sql, as redefined by
+      // 20261205000000_release_frees_a_bought_item.sql).
       //
       // Error codes, verified against the migration:
       //   28000 NOT AUTHENTICATED -- no Clerk JWT

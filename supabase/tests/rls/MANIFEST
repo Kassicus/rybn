@@ -49,3 +49,4 @@
 29_message_times.sql
 30_item_details.sql
 31_dates_for_people.sql
+32_release_frees_a_bought_item.sql
