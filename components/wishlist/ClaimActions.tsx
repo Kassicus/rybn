@@ -185,6 +185,18 @@ export function ClaimActions({
   };
 
   const handleUnclaim = async () => {
+    // Unclaiming a purchased item frees it: the release takes the purchased
+    // mark off with the claim (release_wishlist_claim), so somebody else can
+    // claim it. That gives up the record that it was bought, which is what
+    // stops a second person buying the same thing -- so this one is asked.
+    if (
+      purchased &&
+      !window.confirm(
+        "This is marked purchased. Unclaim it anyway? It will no longer be marked purchased, and someone else can claim it."
+      )
+    ) {
+      return;
+    }
     setIsLoading(true);
     setError(null);
     const result = await releaseClaim(itemId);

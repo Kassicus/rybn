@@ -42,7 +42,9 @@ export function isClaimActive(
   // reaching its lapsed-release, so a claim on a purchased item is never
   // released no matter how long ago its occasion passed -- it is the standing
   // record of who bought the thing. Checking this first is what makes the read
-  // path agree with the RPC about that row.
+  // path agree with the RPC about that row. Only its holder's own release
+  // ends it, and that takes the purchased mark off with it
+  // (20261205000000_release_frees_a_bought_item.sql).
   if (claim.itemPurchased) return true;
 
   // Unscoped claims never lapse -- there is no date to pass. This is what
