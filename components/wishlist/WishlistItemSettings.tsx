@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -19,6 +19,9 @@ import {
 } from "@/lib/wishlist/privacy-choice";
 import { FormSection } from "@/components/profile/FormSection";
 import { ItemDetailsField, detailError } from "@/components/wishlist/ItemDetailsField";
+import { ItemOccasionPicker } from "@/components/wishlist/ItemOccasionPicker";
+import { NoOccasionWarning } from "@/components/wishlist/NoOccasionWarning";
+import { useItemOccasions } from "@/components/wishlist/useItemOccasions";
 import { shownDetails, type ShownDetail } from "@/lib/wishlist/details";
 import { useUser } from "@clerk/nextjs";
 import { deleteWishlistItem, updateWishlistItem } from "@/lib/actions/wishlist";
@@ -64,6 +67,9 @@ interface WishlistItemSettingsProps {
    */
   onSaved?: () => void;
 }
+
+/** "A", "A and B", "A, B, and C". */
+const NAMES = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 
 export function WishlistItemSettings({
   itemId,
@@ -146,7 +152,27 @@ export function WishlistItemSettings({
     }
   };
 
-  const onSubmit = async (data: WishlistItemFormData) => {
+  // "For an occasion": what the item may be tagged for, as boxes to tick, the
+  // item's own tags ticked. Read each time the editor is opened (editRound
+  // counts the openings), since the tags can also be changed from the item's
+  // card; written once the item itself is saved (useItemOccasions).
+  const [editRound, setEditRound] = useState(0);
+  const occasions = useItemOccasions({
+    itemId,
+    round: editRound,
+    enabled: viewMode === 'edit',
+  });
+  const occasionBoxes = useRef<HTMLDivElement>(null);
+  // The form as "Save Changes" found it, tagged for nothing: held while the
+  // person is asked whether to pick an occasion first (NoOccasionWarning).
+  const [heldForOccasion, setHeldForOccasion] = useState<WishlistItemFormData | null>(null);
+
+  const openEditor = () => {
+    setEditRound((round) => round + 1);
+    setViewMode('edit');
+  };
+
+  const save = async (data: WishlistItemFormData) => {
     setIsSaving(true);
     setError(null);
 
@@ -158,17 +184,54 @@ export function WishlistItemSettings({
     if (result.error) {
       setError(result.error);
       setIsSaving(false);
-    } else {
-      // Show what was stored: a row the server dropped (one left empty) is not there when the dialog reopens.
-      if ("data" in result && result.data) setDetails(shownDetails(result.data.details));
-      setDetailsChanged(false);
-      // The dialog stays mounted, so the button must not stay in its saving state for the next save.
-      setIsSaving(false);
-      setShowModal(false);
-      setViewMode('menu');
-      router.refresh();
-      onSaved?.();
+      return;
     }
+
+    // Show what was stored: a row the server dropped (one left empty) is not there when the dialog reopens.
+    if ("data" in result && result.data) setDetails(shownDetails(result.data.details));
+    setDetailsChanged(false);
+
+    // The item is saved; now its tags, which are written separately.
+    const missed = await occasions.write(itemId);
+
+    // The dialog stays mounted, so the button must not stay in its saving state for the next save.
+    setIsSaving(false);
+    router.refresh();
+    onSaved?.();
+
+    if (missed.length > 0) {
+      // Saved, but a tick was not written. The editor stays open and says
+      // which, on a fresh reading of the item's tags: saving the old ticks
+      // again would repeat the writes that did go through.
+      setError(
+        `Your changes were saved, except what the item is for: ${NAMES.format(missed)} could not be changed. The boxes show how it stands now.`
+      );
+      setEditRound((round) => round + 1);
+      return;
+    }
+
+    setShowModal(false);
+    setViewMode('menu');
+  };
+
+  // Reached only with a form that may be saved: a broken rule is said first.
+  const onSubmit = async (data: WishlistItemFormData) => {
+    if (occasions.lacksOccasion) {
+      setHeldForOccasion(data);
+      return;
+    }
+    await save(data);
+  };
+
+  const pickAnOccasion = () => {
+    setHeldForOccasion(null);
+    occasionBoxes.current?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus();
+  };
+
+  const saveAnyway = () => {
+    const data = heldForOccasion;
+    setHeldForOccasion(null);
+    if (data) void save(data);
   };
 
   const handleClose = () => {
@@ -220,7 +283,7 @@ export function WishlistItemSettings({
                   </Text>
                   <Button
                     variant="secondary"
-                    onClick={() => setViewMode('edit')}
+                    onClick={openEditor}
                   >
                     <Edit2 className="w-4 h-4" />
                     Edit Item
@@ -418,6 +481,21 @@ export function WishlistItemSettings({
                   groupRequired={Boolean(errors.restrict_to_group)}
                 />
 
+                {/* Occasions */}
+                <FormSection
+                  title="For an occasion"
+                  description="The holiday or occasion you would like this for. Tick as many as fit."
+                >
+                  <div ref={occasionBoxes}>
+                    <ItemOccasionPicker
+                      choices={occasions.choices}
+                      failed={occasions.failed}
+                      tickedKeys={occasions.tickedKeys}
+                      onChange={occasions.setTickedKeys}
+                    />
+                  </div>
+                </FormSection>
+
                 {/* Form actions */}
                 <div className="flex gap-3 pt-4">
                   <Button
@@ -436,6 +514,14 @@ export function WishlistItemSettings({
             )}
           </div>
         </div>
+      )}
+
+      {heldForOccasion && (
+        <NoOccasionWarning
+          saveAnyway="Save anyway"
+          onChoose={pickAnOccasion}
+          onSaveAnyway={saveAnyway}
+        />
       )}
     </>
   );

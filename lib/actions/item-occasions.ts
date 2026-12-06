@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getUserId } from "@/lib/auth/require-auth";
+import { getUpcomingOccasions } from "@/lib/actions/occasions";
 import { dateIsFor, type Audience } from "@/lib/occasions/audience";
+import type { UpcomingOccasion } from "@/lib/occasions/display";
+import { taggableOccasions } from "@/lib/occasions/taggable";
 
 /**
  * Owner-only tagging: which occasion(s) an item was meant for.
@@ -284,4 +287,36 @@ export async function getTagsForItems(
   }
 
   return { data: result };
+}
+
+/**
+ * What the caller may tag one of their own items for now: their own birthday
+ * and anniversary and the dates of their groups that are for them
+ * (taggableOccasions(), lib/occasions/taggable.ts), over the year ahead,
+ * soonest first as getUpcomingOccasions() gives them.
+ *
+ * For the item forms (the add page and the edit dialog), which are client
+ * components and offer these as boxes to tick. The year ahead is the same
+ * window the wishlist page reads for its cards' tag control and the phone
+ * app reads for its own form (upcomingForCaller(), lib/mobile/people-live.ts),
+ * so all three offer the same occasions.
+ *
+ * Filtered HERE, on the server, rather than handing the browser every
+ * occasion the caller may see and trusting it to drop other people's: the
+ * answer is only ever the caller's own.
+ */
+export async function getTagChoices(): Promise<
+  { data: UpcomingOccasion[] } | { error: string }
+> {
+  const userId = await getUserId();
+  if (!userId) {
+    return { error: "Not authenticated" };
+  }
+
+  const upcoming = await getUpcomingOccasions(365);
+  if (upcoming.error !== undefined) {
+    return { error: upcoming.error };
+  }
+
+  return { data: taggableOccasions(upcoming.data, userId) };
 }
