@@ -325,6 +325,52 @@ describe("getMyProfile", () => {
 
     expect(namedProfileSelects()).toHaveLength(1);
   });
+
+  it("asks for the row, the contact details and the fields together, not one after another", async () => {
+    // The row's answer is held back: whatever has been asked for by then was
+    // asked without waiting for it.
+    let answerRow!: (value: unknown) => void;
+    const heldRow = new Promise((resolve) => {
+      answerRow = resolve;
+    });
+    supabase = createSupabaseMock({
+      user_profiles: [heldRow],
+      "rpc:own_contact": [CONTACT],
+      profile_info: [{ data: OWN_FIELDS, error: null }],
+    });
+
+    const pending = getMyProfile();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(supabase.order).toEqual(["user_profiles", "rpc:own_contact", "profile_info"]);
+
+    answerRow({ data: OWN_ROW, error: null });
+    expect(await pending).toEqual({
+      data: { ...OWN_ROW, email: "sam@example.com", profile_info: OWN_FIELDS },
+    });
+  });
+
+  it("answers the row's own error, and logs nothing, when the row and own_contact() both fail", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    supabase = createSupabaseMock({
+      user_profiles: [{ data: null, error: { message: "row read failed" } }],
+      "rpc:own_contact": [{ data: null, error: { code: "57014", message: "timeout" } }],
+      profile_info: [{ data: OWN_FIELDS, error: null }],
+    });
+
+    expect(await getMyProfile()).toEqual({ error: "row read failed" });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("answers the fields' error when only the fields fail", async () => {
+    supabase = createSupabaseMock({
+      user_profiles: [{ data: OWN_ROW, error: null }],
+      "rpc:own_contact": [CONTACT],
+      profile_info: [{ data: null, error: { message: "fields read failed" } }],
+    });
+
+    expect(await getMyProfile()).toEqual({ error: "fields read failed" });
+  });
 });
 
 describe("updateProfile", () => {

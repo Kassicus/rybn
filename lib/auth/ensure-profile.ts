@@ -1,5 +1,6 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { oncePerRender } from "@/lib/utils/once-per-render";
 import { fallbackUsername, sanitizeUsername } from "./username";
 
 /**
@@ -28,8 +29,15 @@ import { fallbackUsername, sanitizeUsername } from "./username";
  * `auth()` rather than `getUserId()` from ./require-auth: it is the same
  * primitive that helper wraps, imported directly because require-auth.ts
  * imports this file and a module cycle here would be gratuitous.
+ *
+ * ONCE WHILE ONE PAGE IS DRAWN (oncePerRender). The dashboard layout asks,
+ * and so does every reader under it that needs the row; each of those used
+ * to be its own round trip to the database for the same answer. Now the
+ * first call's promise is shared by the rest of that render. A server action
+ * or an API route has no render to share within, and looks the row up on
+ * every call, as before.
  */
-export async function ensureProfile(): Promise<string | null> {
+export const ensureProfile = oncePerRender(async function ensureProfile(): Promise<string | null> {
   const { userId } = await auth();
   if (!userId) return null;
 
@@ -149,4 +157,4 @@ export async function ensureProfile(): Promise<string | null> {
   }
 
   return userId;
-}
+});
