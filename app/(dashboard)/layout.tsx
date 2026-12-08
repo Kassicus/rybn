@@ -43,12 +43,15 @@ export default async function DashboardLayout({
   await ensureProfile();
 
   // Get active date reminders for the user, every anniversary link they are
-  // part of, and the groups they are in for the top bar's Groups menu -- run
-  // together since none depends on another. All three only read.
-  const [{ data: reminders }, linksResult, { data: groups }] = await Promise.all([
+  // part of, the groups they are in for the top bar's Groups menu, and their
+  // profile for the top bar -- run together since none depends on another.
+  // All four only read. The profile used to be read after the other three had
+  // answered, which made every page wait for it a second time.
+  const [{ data: reminders }, linksResult, { data: groups }, { data: profile }] = await Promise.all([
     getActiveDateReminders(),
     getMyAnniversaryLinks(),
     getMyGroups(),
+    getMyProfile(),
   ]);
   // getMyAnniversaryLinks()'s error branch carries no `data` key at all (see
   // its own return type), so this cannot be destructured the way reminders
@@ -56,9 +59,6 @@ export default async function DashboardLayout({
   // the same fail-quiet posture getActiveDateReminders() takes on its own
   // error paths.
   const links = "data" in linksResult ? linksResult.data : null;
-
-  // Get user profile for TopBar
-  const { data: profile } = await getMyProfile();
 
   // Clerk's auth() returns ids only; the email shown in TopBar comes from the
   // profile row.

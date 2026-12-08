@@ -29,7 +29,16 @@ export default async function GroupDetailPage({
   params: Promise<{ groupId: string }>;
 }) {
   const { groupId } = await params;
-  const { data: group, error } = await getGroupById(groupId);
+
+  // The group and the viewer's occasions are asked for together: neither
+  // needs the other's answer, and the page waits once where it used to wait
+  // for the group first. getUpcomingOccasions() answers only what the viewer
+  // may see whichever group this is, and for a group that is not theirs its
+  // answer is dropped with the page (notFound below).
+  const [{ data: group, error }, occasionsRead] = await Promise.all([
+    getGroupById(groupId),
+    getUpcomingOccasions(365),
+  ]);
 
   if (error || !group) {
     notFound();
@@ -51,7 +60,7 @@ export default async function GroupDetailPage({
   // getUpcomingOccasions() already applies visibility -- everything below is
   // presentation-only filtering of an already-authorized list, never a
   // second authorization check.
-  const { data: allOccasions = [] } = await getUpcomingOccasions(365);
+  const { data: allOccasions = [] } = occasionsRead;
   const memberIds = new Set(
     (group.group_members ?? []).map((member) => member.user_id)
   );

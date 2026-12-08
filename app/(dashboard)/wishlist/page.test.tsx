@@ -87,3 +87,34 @@ describe("the owner's list, what each card is handed", () => {
       expect(occasions.some((o) => o.celebrantId === someoneElse || o.partnerId === someoneElse)).toBe(false);
   });
 });
+
+describe("the owner's list, what it reads and when", () => {
+  it("asks for the 30-day occasions, the year's occasions and the tags together, once the list has answered", async () => {
+    // The 30-day read is held back: whatever has been asked for by then was asked without waiting for it.
+    let answerSoon!: (value: { data: UpcomingOccasion[] }) => void;
+    const soon = new Promise<{ data: UpcomingOccasion[] }>((resolve) => {
+      answerSoon = resolve;
+    });
+    getUpcomingOccasions.mockImplementation((days: number) => (days === 30 ? soon : Promise.resolve({ data: upcoming })));
+
+    const pending = WishlistPage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getUpcomingOccasions.mock.calls.map(([days]) => days).sort()).toEqual([30, 365]);
+    expect(getTagsForItems.mock.calls).toEqual([[[ITEM]]]);
+
+    answerSoon({ data: [] });
+    render(await pending);
+    expect(cards).toHaveLength(1);
+  });
+
+  it("asks for no occasions and no tags when the list itself could not be read", async () => {
+    getMyWishlist.mockResolvedValue({ error: "Failed to load your wishlist." });
+
+    const { container } = render(await WishlistPage());
+
+    expect(container.textContent).toContain("Error loading wishlist: Failed to load your wishlist.");
+    expect(getUpcomingOccasions).not.toHaveBeenCalled();
+    expect(getTagsForItems).not.toHaveBeenCalled();
+  });
+});
