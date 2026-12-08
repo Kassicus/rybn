@@ -5,8 +5,10 @@ import { getUserWishlist } from "@/lib/actions/wishlist";
 import { getSharedGroups } from "@/lib/actions/profile";
 import { todayISO } from "@/lib/claims/active";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
+import { startNow } from "@/lib/utils/start-now";
 import { GROUP_NOT_FOUND, NOT_A_MEMBER, NOT_SIGNED_IN, databaseFailure } from "./action-response";
 import { PERSON_ID, pathUuid } from "./database";
+import { claimsReadOnce } from "./gift-store";
 import { createGiftStore } from "./gift-store-live";
 import { loadGiftViews } from "./gift-views-live";
 import { groupDateMakers } from "./group-reads";
@@ -40,9 +42,12 @@ const celebrantIds = (upcoming: UpcomingOccasion[]) =>
 
 export async function homeAnswer(userId: string): Promise<Response | { occasions: ShoppingOccasion[] }> {
   const today = todayISO();
-  const store = await createGiftStore(userId);
+  // This request writes no claim, so filing the claims and showing the gifts share one read of them.
+  const store = claimsReadOnce(await createGiftStore(userId));
+  // The occasions do not depend on the gifts: read while the claims are filed, and answered for after, as before.
+  const reading = startNow(upcomingForCaller());
   await reconcileGifts(store, today);
-  const upcoming = await upcomingForCaller();
+  const upcoming = await reading;
   if (upcoming instanceof Response) return upcoming;
   const groupIds = upcoming.flatMap((o) => (o.kind === "group_date" && o.groupId !== null ? [o.groupId] : []));
   const [members, people, views] = await Promise.all([
@@ -74,10 +79,15 @@ export async function groupAnswer(userId: string, rawGroupId: string): Promise<R
   const groupId = pathUuid(rawGroupId);
   if (groupId === null) return mobileError("not_found");
   const today = todayISO();
-  const store = await createGiftStore(userId);
+  // This request writes no claim, so filing the claims and showing the gifts share one read of them.
+  const store = claimsReadOnce(await createGiftStore(userId));
+  // The group and the caller's occasions do not depend on the gifts or on each other: read while the claims are
+  // filed. Each is answered for further down, in the order they were once read in.
+  const groupRead = startNow(getGroupById(groupId));
+  const upcomingRead = startNow(upcomingForCaller());
   await reconcileGifts(store, today);
 
-  const result = await getGroupById(groupId);
+  const result = await groupRead;
   if ("error" in result && result.error) {
     if (result.error === NOT_SIGNED_IN) return mobileError("unauthorized");
     if (result.error === GROUP_NOT_FOUND || result.error === NOT_A_MEMBER) return mobileError("not_found");
@@ -96,15 +106,19 @@ export async function groupAnswer(userId: string, rawGroupId: string): Promise<R
           avatar_url: m.user_profiles.avatar_url,
         }]);
 
-  const itemCounts = await visibleItemCounts(members.map((m) => m.id));
-  const upcoming = await upcomingForCaller();
+  // The caller is in the group, and the claims are filed: the members' items are counted and the caller's gifts read
+  // together. Neither is asked for a group the caller is not in.
+  const counting = startNow(visibleItemCounts(members.map((m) => m.id)));
+  const viewing = startNow(loadGiftViews(userId, store, today));
+  const itemCounts = await counting;
+  const upcoming = await upcomingRead;
   if (upcoming instanceof Response) return upcoming;
   // This group's dates on the page, whose makers say which of them the caller may change.
   const dateIds = upcoming.flatMap((o) =>
     o.kind === "group_date" && o.groupId === group.id && o.occasionId !== null ? [o.occasionId] : []);
   const [people, views, makers] = await Promise.all([
     profiles(celebrantIds(upcoming)),
-    loadGiftViews(userId, store, today),
+    viewing,
     groupDateMakers(dateIds),
   ]);
   return buildGroupPage({
@@ -127,10 +141,13 @@ export async function personListAnswer(
 ): Promise<Response | PersonListAnswer> {
   if (!PERSON_ID.test(personId)) return mobileError("not_found");
   const today = todayISO();
-  const store = await createGiftStore(userId);
+  // This request writes no claim, so filing the claims and showing the gifts share one read of them.
+  const store = claimsReadOnce(await createGiftStore(userId));
+  // Who the person is does not depend on the gifts: asked while the claims are filed.
+  const finding = startNow(profiles([personId]));
   await reconcileGifts(store, today);
 
-  const found = (await profiles([personId])).get(personId);
+  const found = (await finding).get(personId);
   if (!found) return mobileError("not_found");
 
   if (personId === userId) {
@@ -152,6 +169,9 @@ export async function personListAnswer(
     });
   }
 
+  // The caller's gifts need only the claims to have been filed: read while the person's list is, and answered for
+  // last, as before.
+  const viewing = startNow(loadGiftViews(userId, store, today));
   const [upcoming, shared, list] = await Promise.all([
     upcomingForCaller(),
     getSharedGroups(personId),
@@ -171,7 +191,7 @@ export async function personListAnswer(
   const failedTags = databaseFailure(tags, "getTagsForItems");
   if (failedTags) return failedTags;
 
-  const views = await loadGiftViews(userId, store, today);
+  const views = await viewing;
   return buildPersonList({
     callerId: userId,
     person: found,

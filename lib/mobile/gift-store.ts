@@ -28,3 +28,22 @@ export interface GiftStore {
   /** With `expect`, deletes only while the stored status is that one (otherwise nothing is deleted). */
   deleteGift(id: string, expect?: { status: GiftStatus }): Promise<void>;
 }
+
+/**
+ * The same store, with the caller's claims asked for once. A request that shows gifts wants the claims twice: to file
+ * them (reconcileGifts), then to say which gifts are still held (loadGiftViews). Each asking is three database calls
+ * (the claims, their items' marks, the owners), and nothing between the two changes a claim, so the second is handed
+ * the first's answer.
+ *
+ * Only for a request that writes no claim. One that makes, moves or releases a claim and then shows gifts must use
+ * the store as it is, or it would be shown the claims as they were before its own write.
+ *
+ * Made per request, never kept: the claims are remembered for as long as the returned store is.
+ */
+export function claimsReadOnce(store: GiftStore): GiftStore {
+  let claims: Promise<ClaimRow[]> | undefined;
+  return {
+    ...store,
+    activeClaims: () => (claims ??= store.activeClaims()),
+  };
+}

@@ -290,3 +290,70 @@ describe("people-live", () => {
     await expect(people.occasionsForPerson("user_2momABC")).rejects.toThrow("getSharedGroups failed: database words");
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start. */
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe("people-live, what it reads and when", () => {
+  it("signs linked items' pictures while their marks are read, not after", async () => {
+    const rows = [{ id: "i1", user_id: "user_2momABC", image_url: "p/x.jpg" }];
+    const marks = held<Result>();
+    scripted = [{ data: rows, error: null }];
+    rpcResponder = () => marks.promise as unknown as Result;
+    withSignedWishlistImages.mockImplementation(async (signed: unknown[]) => signed);
+
+    const pending = people.linkedItems(["i1"], "user_2abcDEF");
+    await settle();
+
+    // The marks have not answered, and the pictures have been sent for signing.
+    expect(callsOf("rpc")).toHaveLength(1);
+    expect(withSignedWishlistImages).toHaveBeenCalledWith(rows, "user_2abcDEF");
+
+    marks.answer({ data: [{ item_id: "i1", purchased: true, out_of_stock_marked_by: null }], error: null });
+    expect((await pending).get("i1")).toMatchObject({ purchased: true, imageUrl: "p/x.jpg" });
+  });
+
+  it("throws the marks' failure when the marks cannot be read and the signing fails too", async () => {
+    scripted = [{ data: [{ id: "i1", user_id: "user_2momABC", image_url: null }], error: null }];
+    rpcResponder = () => ({ data: null, error: { code: "57014", message: "marks broke" } });
+    withSignedWishlistImages.mockRejectedValue(new Error("signing broke"));
+    await expect(people.linkedItems(["i1"], "user_2abcDEF")).rejects.toMatchObject({
+      message: "linkedItems failed: marks broke",
+      code: "57014",
+    });
+  });
+
+  it("asks which groups are shared with a person while the caller's occasions are read, not after", async () => {
+    const upcoming = held<{ data: ReturnType<typeof world>["upcoming"] }>();
+    getUpcomingOccasions.mockReturnValue(upcoming.promise);
+    getSharedGroups.mockResolvedValue({ data: [{ id: IDS.rivera, name: "Rivera Family", type: "family", description: null }] });
+
+    const pending = people.occasionsForPerson("user_2momABC");
+    await settle();
+
+    // The occasions have not answered, and the shared groups have been asked for.
+    expect(getUpcomingOccasions).toHaveBeenCalledWith(365);
+    expect(getSharedGroups).toHaveBeenCalledWith("user_2momABC");
+
+    upcoming.answer({ data: world().upcoming });
+    const found = (await pending) as { kind: string }[];
+    expect(found.map((o) => o.kind)).toEqual(["group_date", "birthday"]);
+  });
+
+  it("answers the occasions' 401 when the occasions and the shared groups both fail", async () => {
+    getUpcomingOccasions.mockResolvedValue({ error: "Not authenticated" });
+    getSharedGroups.mockResolvedValue({ error: "database words" });
+    expect(((await people.occasionsForPerson("user_2momABC")) as Response).status).toBe(401);
+  });
+});

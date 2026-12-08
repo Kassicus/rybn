@@ -142,3 +142,68 @@ describe("GET /api/mobile/v1/home", () => {
     });
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start (the stand-in store answers a turn later each time). */
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** Counts how many times the caller's claims are asked of the store, and can hold the answer back. */
+function watchClaims() {
+  const { store } = holder.current;
+  const read = store.activeClaims;
+  const gate = { hold: null as Promise<void> | null };
+  const asked = vi.fn(async () => {
+    if (gate.hold) await gate.hold;
+    return read();
+  });
+  store.activeClaims = asked;
+  return { asked, gate };
+}
+
+describe("GET /api/mobile/v1/home, what it reads and when", () => {
+  it("asks for the caller's claims once, though filing them and showing the gifts both want them", async () => {
+    const { asked } = watchClaims();
+    const res = await GET(get(), ctx);
+    expect(await res.json()).toEqual(fixture("home"));
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the occasions while the claims are being filed, not after", async () => {
+    const claims = held<void>();
+    const { gate } = watchClaims();
+    gate.hold = claims.promise;
+
+    const pending = GET(get(), ctx);
+    await settle();
+
+    // The claims have not answered, so nothing is filed yet, and the occasions have been asked for.
+    expect(holder.current.getUpcomingOccasions).toHaveBeenCalledWith(365);
+    expect(holder.current.linkedItems).not.toHaveBeenCalled();
+
+    claims.answer();
+    expect(await (await pending).json()).toEqual(fixture("home"));
+  });
+
+  it("still files a website claim before the gifts are counted", async () => {
+    const claims = held<void>();
+    const { gate } = watchClaims();
+    gate.hold = claims.promise;
+    holder.current.store.addClaim(oven({ occasionId: IDS.xmas, occasionDate: "2026-12-25" }));
+
+    const pending = GET(get(), ctx);
+    await settle();
+    claims.answer();
+
+    expect((await (await pending).json()).occasions[0].people[4].giftCount).toBe(3);
+  });
+});

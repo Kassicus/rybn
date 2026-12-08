@@ -123,9 +123,10 @@ describe("createGiftStore", () => {
       message: "activeClaims failed: marks broke",
       code: "57014",
     });
-    // The marks read is what failed, and nothing is asked after it.
+    // The marks read is what failed. The owners were asked for alongside it (the two are read together), and nothing
+    // is asked after.
     expect(callsOf("rpc")).toEqual([["visible_item_marks", { p_item_ids: ["i1"] }]]);
-    expect(callsOf("from")).toEqual([["wishlist_claims"]]);
+    expect(callsOf("from")).toEqual([["wishlist_claims"], ["user_profiles"]]);
   });
 
   it("never asks for a mark column, every column or a bare select, on the claims or their embedded items", async () => {
@@ -322,5 +323,66 @@ describe("createGiftStore", () => {
     scripted = [{ data: { id: "g2" }, error: null }];
     await store.insertGift({ ...NEW_GIFT, photo_url: "https://images.example.com/a.jpg" });
     expect(callsOf("insert")[0][0]).toMatchObject({ photo_url: "https://images.example.com/a.jpg" });
+  });
+});
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start. */
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe("activeClaims, what it reads and when", () => {
+  it("asks for the items' marks and their owners together, not one after the other", async () => {
+    const marks = held<Result>();
+    scripted = [
+      { data: [claimOn(embedded("i1", "Scarf"))], error: null },
+      marks.promise as unknown as Result,
+      { data: [MOM], error: null },
+    ];
+
+    const pending = (await createGiftStore(ME)).activeClaims();
+    await settle();
+
+    // The marks have not answered, and the owners have been asked for.
+    expect(callsOf("rpc")).toEqual([["visible_item_marks", { p_item_ids: ["i1"] }]]);
+    expect(callsOf("from")).toEqual([["wishlist_claims"], ["user_profiles"]]);
+
+    marks.answer({ data: [{ item_id: "i1", purchased: true, out_of_stock_marked_by: null }], error: null });
+    const claims = await pending;
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatchObject({ itemId: "i1", owner: MOM, item: { id: "i1", purchased: true } });
+  });
+
+  it("answers the marks' failure when the marks and the owners both fail", async () => {
+    scripted = [
+      { data: [claimOn(embedded("i1", "Scarf"))], error: null },
+      { data: null, error: { code: "57014", message: "marks broke" } },
+      { data: null, error: { code: "XX000", message: "owners broke" } },
+    ];
+    await expect((await createGiftStore(ME)).activeClaims()).rejects.toMatchObject({
+      message: "activeClaims failed: marks broke",
+      code: "57014",
+    });
+  });
+
+  it("answers the owners' failure when only the owners fail", async () => {
+    scripted = [
+      { data: [claimOn(embedded("i1", "Scarf"))], error: null },
+      { data: [], error: null },
+      { data: null, error: { code: "XX000", message: "owners broke" } },
+    ];
+    await expect((await createGiftStore(ME)).activeClaims()).rejects.toMatchObject({
+      message: "activeClaims failed: owners broke",
+      code: "XX000",
+    });
   });
 });

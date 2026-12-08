@@ -171,3 +171,20 @@ describe("POST /api/mobile/v1/gifts", () => {
     expect(await res.text()).not.toMatch(/duplicate/);
   });
 });
+
+/** Counts how many times the caller's claims are asked of the store. */
+function watchClaims() {
+  const { store } = holder.current;
+  const read = store.activeClaims;
+  const asked = vi.fn(() => read());
+  store.activeClaims = asked;
+  return { asked };
+}
+
+describe("GET /api/mobile/v1/gifts, what it reads and when", () => {
+  it("asks for the caller's claims once, though filing them and showing the gifts both want them", async () => {
+    const { asked } = watchClaims();
+    expect(await (await GET(get(""), ctx)).json()).toEqual(fixture("gifts"));
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+});

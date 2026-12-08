@@ -9,7 +9,7 @@ import { resolveStoredImageValue } from "@/lib/storage/image-value";
 import { NOT_SIGNED_IN, NOT_THE_CLAIMER, databaseFailure } from "./action-response";
 import { resolveOccasionId } from "./claim-live";
 import { NOT_SIGNED_IN_CODE, PERSON_ID, REFUSED, pathUuid } from "./database";
-import type { GiftPatch, GiftStore } from "./gift-store";
+import { claimsReadOnce, type GiftPatch, type GiftStore } from "./gift-store";
 import { createGiftStore } from "./gift-store-live";
 import { loadGiftViews } from "./gift-views-live";
 import {
@@ -72,7 +72,8 @@ async function myGroupMembers(): Promise<Answer<Map<string, PersonRow[]>>> {
 export async function giftListAnswer(userId: string, season: string | null): Promise<Answer<GiftListAnswer>> {
   if (season !== null && !SEASON.test(season)) return mobileError("invalid", RULES.request);
   const today = todayISO();
-  const store = await createGiftStore(userId);
+  // This request writes no claim, so filing the claims and showing the gifts share one read of them.
+  const store = claimsReadOnce(await createGiftStore(userId));
   await reconcileGifts(store, today);
   // The recipients' notes, the occasions, and the groups with their members do not depend on the gifts or on each other.
   const [views, recipients, upcoming, members] = await Promise.all([
@@ -100,7 +101,8 @@ export async function giftAnswer(
   const giftId = pathUuid(rawGiftId);
   if (giftId === null) return mobileError("not_found");
   const today = todayISO();
-  const store = await createGiftStore(userId);
+  // This request writes no claim, so filing the claims and showing the gift share one read of them.
+  const store = claimsReadOnce(await createGiftStore(userId));
   await reconcileGifts(store, today);
   const view = await findView(userId, store, today, giftId);
   if (!view) return mobileError("not_found");

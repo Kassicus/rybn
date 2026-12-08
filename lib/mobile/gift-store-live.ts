@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import type { GiftStatus } from "@/lib/schemas/gift-tracking";
 import { resolveStoredImageValue } from "@/lib/storage/image-value";
+import { startNow } from "@/lib/utils/start-now";
 import { readVisibleMarks } from "@/lib/wishlist/marks";
 import { failure, type DbError } from "./database";
 import type { GiftPatch, GiftStore, NewGift } from "./gift-store";
@@ -108,25 +109,33 @@ export async function createGiftStore(userId: string): Promise<GiftStore> {
             .range(a, b) as unknown as Page<ClaimDbRow>,
       );
 
-      const read = await readVisibleMarks(
+      const readOwners = async () => {
+        const ownerIds = [...new Set(rows.flatMap((r) => (r.wishlist_items ? [r.wishlist_items.user_id] : [])))];
+        const found = new Map<string, PersonRow>();
+        for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK) {
+          const { data: people, error: peopleError } = await supabase
+            .from("user_profiles")
+            .select(OWNER_COLUMNS)
+            .in("id", ownerIds.slice(i, i + OWNER_CHUNK));
+          if (peopleError) throw failure("activeClaims", peopleError);
+          for (const p of people ?? []) {
+            found.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url });
+          }
+        }
+        return found;
+      };
+
+      // The items' marks and their owners both need only the claims that came back: asked for together. The marks are
+      // answered for first, as when the two were read in a row.
+      const marking = readVisibleMarks(
         supabase,
         rows.flatMap((r) => (r.wishlist_items ? [r.wishlist_items.id] : [])),
       );
+      const owning = startNow(readOwners());
+      const read = await marking;
       if ("error" in read) throw failure("activeClaims", read.error);
       const { marks } = read;
-
-      const ownerIds = [...new Set(rows.flatMap((r) => (r.wishlist_items ? [r.wishlist_items.user_id] : [])))];
-      const owners = new Map<string, PersonRow>();
-      for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK) {
-        const { data: people, error: peopleError } = await supabase
-          .from("user_profiles")
-          .select(OWNER_COLUMNS)
-          .in("id", ownerIds.slice(i, i + OWNER_CHUNK));
-        if (peopleError) throw failure("activeClaims", peopleError);
-        for (const p of people ?? []) {
-          owners.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url });
-        }
-      }
+      const owners = await owning;
 
       return rows.map((r): ClaimRow => {
         const item = r.wishlist_items;

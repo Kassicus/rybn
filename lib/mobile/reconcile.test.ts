@@ -427,3 +427,53 @@ describe("recipientFor", () => {
     expect(a.id).toBe(b.id); expect(s.allRecipients().filter((r) => r.person_id === "user_2dadABC")).toHaveLength(1);
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start. */
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe("reconcileGifts, what it reads and when", () => {
+  it("asks for the claims and the gifts together, not one after the other", async () => {
+    const s = seeded({ claims: [oven()] });
+    const claims = held<void>();
+    const readClaims = s.activeClaims;
+    const readGifts = s.gifts;
+    const gifts = vi.fn(() => readGifts());
+    s.activeClaims = async () => {
+      await claims.promise;
+      return readClaims();
+    };
+    s.gifts = gifts;
+
+    const pending = reconcileGifts(s, TODAY);
+    await settle();
+
+    // The claims have not answered, and the gifts have been asked for. Nothing is written yet.
+    expect(gifts).toHaveBeenCalledTimes(1);
+    expect(s.writes).toEqual([]);
+
+    claims.answer();
+    await pending;
+    expect(forItem(s, IDS.dutchOven)).toHaveLength(1);
+  });
+
+  it("writes nothing when the claims cannot be read", async () => {
+    const s = seeded({ claims: [oven()] });
+    s.activeClaims = async () => {
+      throw new Error("activeClaims failed: boom");
+    };
+    await expect(reconcileGifts(s, TODAY)).rejects.toThrow("activeClaims failed: boom");
+    await settle();
+    expect(s.writes).toEqual([]);
+  });
+});

@@ -308,3 +308,85 @@ describe("DELETE /api/mobile/v1/groups/[id]", () => {
     expect([res.status, (await res.json()).error]).toEqual([500, { code: "server_error", message: "Something went wrong. Please try again." }]);
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start (the stand-in store answers a turn later each time). */
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** Counts how many times the caller's claims are asked of the store, and can hold the answer back. */
+function watchClaims() {
+  const { store } = holder.current;
+  const read = store.activeClaims;
+  const gate = { hold: null as Promise<void> | null };
+  const asked = vi.fn(async () => {
+    if (gate.hold) await gate.hold;
+    return read();
+  });
+  store.activeClaims = asked;
+  return { asked, gate };
+}
+
+describe("GET /api/mobile/v1/groups/[id], what it reads and when", () => {
+  it("asks for the caller's claims once, though filing them and showing the gifts both want them", async () => {
+    const { asked } = watchClaims();
+    const res = await GET(get(IDS.rivera), ctx(IDS.rivera));
+    expect(await res.json()).toEqual(fixture("group"));
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the group and the occasions while the claims are being filed, not after", async () => {
+    const claims = held<void>();
+    const { gate } = watchClaims();
+    gate.hold = claims.promise;
+
+    const pending = GET(get(IDS.rivera), ctx(IDS.rivera));
+    await settle();
+
+    // The claims have not answered, and the group and the occasions have been asked for. Nothing of the gifts has.
+    expect(holder.current.getGroupById).toHaveBeenCalledWith(IDS.rivera);
+    expect(holder.current.getUpcomingOccasions).toHaveBeenCalledWith(365);
+    expect(holder.current.visibleItemCounts).not.toHaveBeenCalled();
+    expect(holder.current.linkedItems).not.toHaveBeenCalled();
+
+    claims.answer();
+    expect(await (await pending).json()).toEqual(fixture("group"));
+  });
+
+  it("reads the gifts while the members' items are being counted, not after", async () => {
+    const counts = held<void>();
+    const counted = holder.current.visibleItemCounts.getMockImplementation()!;
+    holder.current.visibleItemCounts.mockImplementation(async (ids: string[]) => {
+      await counts.promise;
+      return counted(ids);
+    });
+
+    const pending = GET(get(IDS.rivera), ctx(IDS.rivera));
+    await settle();
+
+    // The counts have not answered, and the gifts' items have been asked for.
+    expect(holder.current.visibleItemCounts).toHaveBeenCalledTimes(1);
+    expect(holder.current.linkedItems).toHaveBeenCalledTimes(1);
+
+    counts.answer();
+    expect(await (await pending).json()).toEqual(fixture("group"));
+  });
+
+  it("reads nothing of the gifts or the members' items for a group the caller is not in", async () => {
+    holder.current.getGroupById.mockResolvedValue({ error: "You are not a member of this group" });
+    expect((await GET(get(IDS.rivera), ctx(IDS.rivera))).status).toBe(404);
+    await settle();
+    expect(holder.current.visibleItemCounts).not.toHaveBeenCalled();
+    expect(holder.current.linkedItems).not.toHaveBeenCalled();
+    expect(holder.current.groupDateMakers).not.toHaveBeenCalled();
+  });
+});
