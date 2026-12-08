@@ -90,6 +90,18 @@ app: sign-in appears to succeed, then `/dashboard` bounces to `/login`, which
 renders blank because Clerk's `<SignIn/>` shows nothing to an already
 signed-in user.
 
+### Where the server code runs
+
+`vercel.json` sets `"regions": ["pdx1"]`, so every page render, server action
+and API route runs in Vercel's Portland region, which is AWS `us-west-2`, where
+the Supabase project is. Vercel's default is `iad1` (Washington, DC). From
+there, in the week to 2026-12-07, none of 21,752 calls to Supabase finished in
+under 78 ms, and a request that made 18 to 28 of them, mostly one after another
+(the app's home, a person's wishlist, a group), took 2 to 3 seconds on the
+server at the median. The line overrides the Function Region in the Vercel
+project's settings. If the Supabase project ever moves, this line moves with
+it.
+
 ### Checks
 
 ```bash
