@@ -46,19 +46,21 @@ export default async function UserWishlistPage({
     redirect("/wishlist");
   }
 
-  // Get the target user's profile
-  const { data: targetUser } = await supabase
-    .from("user_profiles")
-    .select("id, username, display_name, avatar_url")
-    .eq("id", userId)
-    .single();
+  // Who the person is, and which groups the viewer shares with them: the two
+  // gates of this page, asked for together since neither needs the other's
+  // answer. Nothing of the list is asked for until both have answered.
+  const [{ data: targetUser }, { data: sharedGroups }] = await Promise.all([
+    supabase
+      .from("user_profiles")
+      .select("id, username, display_name, avatar_url")
+      .eq("id", userId)
+      .single(),
+    getSharedGroups(userId),
+  ]);
 
   if (!targetUser) {
     notFound();
   }
-
-  // Get shared groups
-  const { data: sharedGroups } = await getSharedGroups(userId);
 
   // Check if we have any shared groups
   if (!sharedGroups || sharedGroups.length === 0) {
@@ -110,7 +112,13 @@ export default async function UserWishlistPage({
   // group all take longer than "update your own list." Still well short of
   // the group page's/dashboard's full-year horizon, because this line is
   // context for THIS one occasion, not a calendar of everything coming up.
-  const { data: occasions = [] } = await getUpcomingOccasions(60);
+  //
+  // Asked for together with the person's items (getUserWishlist, used further
+  // down): neither needs the other's answer, so the page waits once for both.
+  const [{ data: occasions = [] }, wishlistRead] = await Promise.all([
+    getUpcomingOccasions(60),
+    getUserWishlist(userId),
+  ]);
   // occasionFor(), not `celebrantId === userId`: a confirmed couple's
   // anniversary is stored under the canonical (user_a) partner, so an id
   // comparison gives a giver opening the NON-canonical partner's list no
@@ -127,7 +135,7 @@ export default async function UserWishlistPage({
     : null;
 
   // Get the user's wishlist (RLS will filter based on privacy)
-  const { data: items, error, currentUserId } = await getUserWishlist(userId);
+  const { data: items, error, currentUserId } = wishlistRead;
 
   if (error) {
     return (
@@ -153,7 +161,14 @@ export default async function UserWishlistPage({
   // policy. This page only ever renders another user's wishlist (the
   // viewerId === userId redirect above sends an owner back to /wishlist
   // before this point), so that case cannot reach here.
-  const claimsResult = await getActiveClaims(itemIds);
+  //
+  // Asked for together with the items' occasion tags (tagsResult, used
+  // further down): both need only the item ids, and neither needs the
+  // other's answer.
+  const [claimsResult, tagsResult] = await Promise.all([
+    getActiveClaims(itemIds),
+    getTagsForItems(itemIds),
+  ]);
   const activeClaims = "data" in claimsResult ? claimsResult.data : {};
 
   // Every occasion belonging to THIS person that the viewer can see within
@@ -227,9 +242,8 @@ export default async function UserWishlistPage({
   // every item's full occasion-id array to the browser would be more than a
   // viewer's card needs: each card only ever asks "am I tagged for the ONE
   // occasion in view", which occasionTaggedIds (a Set of item ids) already
-  // answers per item (Minor 9 of the final review). itemIds is computed
-  // above, alongside getActiveClaims.
-  const tagsResult = await getTagsForItems(itemIds);
+  // answers per item (Minor 9 of the final review). tagsResult is read
+  // above, together with getActiveClaims.
   const tagsByItemId: Record<string, string[]> =
     "data" in tagsResult ? tagsResult.data : {};
   const occasionTaggedIds = itemsTaggedFor(

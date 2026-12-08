@@ -397,3 +397,20 @@ describe("DELETE /api/mobile/v1/gifts/[id]", () => {
     expect(holder.current.store.allGifts().map((g) => g.id)).toContain(DADS_GIFT);
   });
 });
+
+/** Counts how many times the caller's claims are asked of the store. */
+function watchClaims() {
+  const { store } = holder.current;
+  const read = store.activeClaims;
+  const asked = vi.fn(() => read());
+  store.activeClaims = asked;
+  return { asked };
+}
+
+describe("GET /api/mobile/v1/gifts/[id], what it reads and when", () => {
+  it("asks for the caller's claims once, though filing them and showing the gift both want them", async () => {
+    const { asked } = watchClaims();
+    expect(await (await GET(get(IDS.giftScarf), ctx(IDS.giftScarf))).json()).toEqual(fixture("gift"));
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+});

@@ -78,3 +78,44 @@ describe("loadGiftViews", () => {
     expect(m.current.linkedItems).toHaveBeenCalledWith(expect.arrayContaining([IDS.scarf, IDS.catan]), SAM);
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start. */
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe("loadGiftViews, what it reads and when", () => {
+  it("signs the gifts' own pictures while their items and occasions are read, not after", async () => {
+    const items = held<void>();
+    const linked = m.current.linkedItems.getMockImplementation()!;
+    m.current.linkedItems.mockImplementation(async (ids: string[], viewer: string) => {
+      await items.promise;
+      return linked(ids, viewer);
+    });
+
+    const pending = loadGiftViews(SAM, m.current.store, TODAY);
+    await settle();
+
+    // The items have not answered, and the gifts' pictures have been sent for signing.
+    expect(m.current.linkedItems).toHaveBeenCalledTimes(1);
+    expect(m.current.withSignedGiftPhotos).toHaveBeenCalledTimes(1);
+
+    items.answer();
+    expect(await pending).toEqual(world().giftViews());
+  });
+
+  it("throws the items' failure when the items cannot be read and the signing fails too", async () => {
+    m.current.linkedItems.mockRejectedValue(new Error("linkedItems failed: boom"));
+    m.current.withSignedGiftPhotos.mockRejectedValue(new Error("signing broke"));
+    await expect(loadGiftViews(SAM, m.current.store, TODAY)).rejects.toThrow("linkedItems failed: boom");
+  });
+});

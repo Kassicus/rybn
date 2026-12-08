@@ -8,6 +8,7 @@ import { GROUP_SENTENCES } from "@/lib/groups/sentences";
 import { revalidatePath } from "next/cache";
 
 import { getUserId } from "@/lib/auth/require-auth";
+import { oncePerRender } from "@/lib/utils/once-per-render";
 
 type UserClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -175,7 +176,13 @@ export async function createGroup(formData: CreateGroupInput) {
   return { data: group };
 }
 
-export async function getMyGroups() {
+/**
+ * The read behind getMyGroups(), once while one page is drawn (oncePerRender):
+ * the dashboard layout asks for the groups for the top bar's menu, and the
+ * dashboard and the groups page ask again under it; they get the layout's
+ * answer. A server action or an API route reads them afresh on every call.
+ */
+const readMyGroups = oncePerRender(async () => {
   const supabase = await createClient();
 
   const userId = await getUserId();
@@ -215,6 +222,10 @@ export async function getMyGroups() {
   }));
 
   return { data: groups || [] };
+});
+
+export async function getMyGroups() {
+  return readMyGroups();
 }
 
 export async function getGroupById(groupId: string) {

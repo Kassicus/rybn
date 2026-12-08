@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { withSignedWishlistImages } from "@/lib/supabase/signed-image";
 import type { UpcomingOccasion } from "@/lib/occasions/display";
 import { inChunks } from "@/lib/utils/chunks";
+import { startNow } from "@/lib/utils/start-now";
 import { shownDetails } from "@/lib/wishlist/details";
 import { readVisibleMarks } from "@/lib/wishlist/marks";
 import { databaseFailure } from "./action-response";
@@ -126,10 +127,14 @@ export async function linkedItems(ids: string[], viewerId: string): Promise<Map<
     if (error) throw failure("linkedItems", error);
     return data ?? [];
   });
-  const read = await readVisibleMarks(supabase, rows.map((r) => r.id));
+  // The marks and the signed pictures both need only the rows that came back: asked for together. The marks are
+  // answered for first, as when the two were read in a row.
+  const marking = readVisibleMarks(supabase, rows.map((r) => r.id));
+  const signing = startNow(withSignedWishlistImages(rows, viewerId));
+  const read = await marking;
   if ("error" in read) throw failure("linkedItems", read.error);
   const { marks } = read;
-  const signed = await withSignedWishlistImages(rows, viewerId);
+  const signed = await signing;
   for (const r of signed) {
     items.set(r.id, {
       id: r.id,
@@ -152,9 +157,12 @@ export async function upcomingForCaller(): Promise<Response | UpcomingOccasion[]
 
 /** §5.1: the occasions that involve one person, among the caller's upcoming. */
 export async function occasionsForPerson(personId: string): Promise<Response | UpcomingOccasion[]> {
+  // Which groups the caller shares with the person does not depend on the caller's occasions: asked for together.
+  // The occasions are answered for first, as when the two were read in a row.
+  const sharing = startNow(getSharedGroups(personId));
   const upcoming = await upcomingForCaller();
   if (upcoming instanceof Response) return upcoming;
-  const shared = await getSharedGroups(personId);
+  const shared = await sharing;
   const failed = databaseFailure(shared, "getSharedGroups");
   if (failed) return failed;
   const groups = ("data" in shared ? shared.data : undefined) ?? [];

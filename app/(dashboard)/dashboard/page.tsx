@@ -26,11 +26,12 @@ export default async function DashboardPage() {
     return null;
   }
 
-  const { data: profile } = await getMyProfile();
-  const { data: groups = [] } = await getMyGroups();
-  const { data: wishlistItems = [] } = await getMyWishlist();
-  const { data: groupGifts = [] } = await getMyGroupGifts();
-  const { data: giftTrackingStats } = await getGiftTrackingStats();
+  // Six reads, none of which needs another's answer, so they are asked for
+  // together: the page waits once, for the slowest, where it used to wait for
+  // each in turn. The profile and the groups are the dashboard layout's own
+  // reads too, and within one render both get one answer (see getMyProfile()
+  // and getMyGroups()).
+  //
   // "Coming up" below is capped at limit={5} -- results already come back
   // soonest-first, so the LIMIT decides what is shown and this window only
   // decides what is FINDABLE. A narrow window can hide a genuinely-soonest
@@ -40,7 +41,21 @@ export default async function DashboardPage() {
   // of how wide the window is. 365 days matches the group page's own
   // full-year horizon, for the same underlying reason -- it should not take
   // more than a year of lead time to notice something is coming up.
-  const { data: upcomingOccasions = [] } = await getUpcomingOccasions(365);
+  const [
+    { data: profile },
+    { data: groups = [] },
+    { data: wishlistItems = [] },
+    { data: groupGifts = [] },
+    { data: giftTrackingStats },
+    { data: upcomingOccasions = [] },
+  ] = await Promise.all([
+    getMyProfile(),
+    getMyGroups(),
+    getMyWishlist(),
+    getMyGroupGifts(),
+    getGiftTrackingStats(),
+    getUpcomingOccasions(365),
+  ]);
 
   // Extract group IDs
   const groupIds = groups.map((g) => g.id);
@@ -56,19 +71,21 @@ export default async function DashboardPage() {
   // Get participant counts and participation status for each exchange
   const exchangesWithData = await Promise.all(
     (allExchanges || []).slice(0, 3).map(async (exchange) => {
-      const { count } = await supabase
-        .from("gift_exchange_participants")
-        .select("*", { count: "exact", head: true })
-        .eq("exchange_id", exchange.id)
-        .eq("opted_in", true);
-
-      const { data: myParticipation } = await supabase
-        .from("gift_exchange_participants")
-        .select("id")
-        .eq("exchange_id", exchange.id)
-        .eq("user_id", userId)
-        .eq("opted_in", true)
-        .single();
+      // How many are in, and whether the viewer is: asked together.
+      const [{ count }, { data: myParticipation }] = await Promise.all([
+        supabase
+          .from("gift_exchange_participants")
+          .select("*", { count: "exact", head: true })
+          .eq("exchange_id", exchange.id)
+          .eq("opted_in", true),
+        supabase
+          .from("gift_exchange_participants")
+          .select("id")
+          .eq("exchange_id", exchange.id)
+          .eq("user_id", userId)
+          .eq("opted_in", true)
+          .single(),
+      ]);
 
       return {
         ...exchange,

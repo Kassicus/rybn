@@ -159,3 +159,33 @@ describe("the group's page, every date on its calendar", () => {
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Sam's Recital");
   });
 });
+
+describe("the group's page, what it reads and when", () => {
+  it("asks for the group and the year's occasions together, not one after the other", async () => {
+    // The group's answer is held back: the occasions have been asked for without waiting for it.
+    let answerGroup!: (value: { data: typeof GROUP }) => void;
+    getGroupById.mockReturnValue(
+      new Promise<{ data: typeof GROUP }>((resolve) => {
+        answerGroup = resolve;
+      }),
+    );
+    getUpcomingOccasions.mockResolvedValue({ data: [dadsBirthday] });
+
+    const pending = GroupDetailPage({ params: Promise.resolve({ groupId: GROUP_ID }) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getGroupById.mock.calls).toEqual([[GROUP_ID]]);
+    expect(getUpcomingOccasions.mock.calls).toEqual([[365]]);
+
+    answerGroup({ data: GROUP });
+    render(await pending);
+    expect(screen.getByText("Rivera Family")).toBeTruthy();
+  });
+
+  it("is not found for a group the viewer is not in, whatever occasions the viewer has", async () => {
+    getGroupById.mockResolvedValue({ error: "You are not a member of this group" });
+    getUpcomingOccasions.mockResolvedValue({ data: [dadsBirthday] });
+
+    await expect(GroupDetailPage({ params: Promise.resolve({ groupId: GROUP_ID }) })).rejects.toThrow("notFound");
+  });
+});

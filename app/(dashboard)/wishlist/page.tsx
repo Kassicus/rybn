@@ -37,6 +37,16 @@ export default async function WishlistPage() {
     );
   }
 
+  // Three reads decorate the list, and none needs another's answer, so all
+  // three are asked for together, here, once the list has answered: the page
+  // waits once where it used to wait three times. What each is for, and why
+  // the two occasion reads stay two, is said where each is used below.
+  const [soonRead, taggingRead, tagsResult] = await Promise.all([
+    getUpcomingOccasions(30),
+    getUpcomingOccasions(365),
+    getTagsForItems((items ?? []).map((item) => item.id)),
+  ]);
+
   // getUpcomingOccasions() carries no claim fields at all (see
   // UpcomingOccasion in lib/occasions/display.ts) -- there is nothing here to
   // strip, unlike getMyWishlist() above. The soonest occasion the viewer is
@@ -57,7 +67,7 @@ export default async function WishlistPage() {
   // exact failure mode a single widened default would produce (Important
   // 1); it is not noise on the group page or dashboard, where it is one
   // entry among several rather than the only line on the page.
-  const { data: occasions = [] } = await getUpcomingOccasions(30);
+  const { data: occasions = [] } = soonRead;
   const myOccasion = occasionFor(occasions, userId);
 
   // A SEPARATE call from the context line above, at a SEPARATE horizon, on
@@ -78,7 +88,7 @@ export default async function WishlistPage() {
   // to them or not, so the chip of a tag already on an item keeps its date's
   // name. ItemOccasionTags decides for itself, from that list, what its add
   // control offers (taggableOccasions()) and what names a chip.
-  const { data: occasionsForTagging = [] } = await getUpcomingOccasions(365);
+  const { data: occasionsForTagging = [] } = taggingRead;
   const occasionsForTags = chipOccasions(occasionsForTagging, userId);
 
   // item id -> occasion ids this item is tagged for. getTagsForItems reads
@@ -93,9 +103,6 @@ export default async function WishlistPage() {
   // destructured default can't be used here -- `in` narrows it instead. A
   // failure here is swallowed to {} for the same reason the occasions fetch
   // above swallows its own: this decorates the list, it is not the list.
-  const tagsResult = await getTagsForItems(
-    (items ?? []).map((item) => item.id)
-  );
   const tagsByItemId = "data" in tagsResult ? tagsResult.data : {};
 
   return (

@@ -16,13 +16,15 @@ import type { ViewerContext, GroupType } from "@/types/privacy";
 
 import { getUserId } from "@/lib/auth/require-auth";
 import { ensureProfile } from "@/lib/auth/ensure-profile";
+import { oncePerRender } from "@/lib/utils/once-per-render";
 /**
- * Get the current user's full profile (all fields visible): their row's named
- * columns, their email from own_contact(), and every field of theirs. When
- * own_contact() fails or answers no row, the profile is answered with no
- * email, and a failure is logged by its code alone.
+ * The read behind getMyProfile(), once while one page is drawn
+ * (oncePerRender): the dashboard layout asks for the profile and so does the
+ * page under it, and the second gets the first one's answer. A server action
+ * or an API route reads it afresh on every call, so a save is never answered
+ * with what was read before it.
  */
-export async function getMyProfile() {
+const readMyProfile = oncePerRender(async () => {
   const supabase = await createClient();
 
   const userId = await getUserId();
@@ -36,32 +38,36 @@ export async function getMyProfile() {
   // layout's ensureProfile() is still inserting, and the read below would then
   // miss the row and surface "Error loading profile". Ensuring at the point of
   // need is what actually closes that race, on every path rather than only the
-  // ones that happen to render under that layout. The existence check inside
-  // makes the steady-state cost one indexed primary-key lookup.
+  // ones that happen to render under that layout. Within one render it shares
+  // the layout's own lookup (see ensureProfile), so it costs nothing more.
   await ensureProfile();
 
-  // Get basic profile
-  const { data: profile, error: profileError } = await supabase
-    .from("user_profiles")
-    .select(OWN_PROFILE_COLUMNS)
-    .eq("id", userId)
-    .single();
+  // The row, the contact details and the fields do not depend on each other,
+  // so they are asked for together: one wait instead of three. What is
+  // answered is decided in the old order below, so a failed read of the row
+  // still answers its error alone and logs nothing about the others.
+  const [
+    { data: profile, error: profileError },
+    own,
+    { data: profileInfo, error: profileInfoError },
+  ] = await Promise.all([
+    supabase
+      .from("user_profiles")
+      .select(OWN_PROFILE_COLUMNS)
+      .eq("id", userId)
+      .single(),
+    readOwnContact(supabase),
+    supabase.from("profile_info").select("*").eq("user_id", userId),
+  ]);
 
   if (profileError) {
     return { error: profileError.message };
   }
 
-  const own = await readOwnContact(supabase);
   if ("error" in own) {
     console.error(`getMyProfile: could not read the contact details (${own.error.code || "no code"})`);
   }
   const email = "contact" in own ? (own.contact?.email ?? null) : null;
-
-  // Get all profile info fields
-  const { data: profileInfo, error: profileInfoError } = await supabase
-    .from("profile_info")
-    .select("*")
-    .eq("user_id", userId);
 
   if (profileInfoError) {
     return { error: profileInfoError.message };
@@ -74,6 +80,16 @@ export async function getMyProfile() {
       profile_info: profileInfo || [],
     },
   };
+});
+
+/**
+ * Get the current user's full profile (all fields visible): their row's named
+ * columns, their email from own_contact(), and every field of theirs. When
+ * own_contact() fails or answers no row, the profile is answered with no
+ * email, and a failure is logged by its code alone.
+ */
+export async function getMyProfile() {
+  return readMyProfile();
 }
 
 /**

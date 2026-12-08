@@ -21,9 +21,9 @@ type HeldClaim = ClaimRow & { item: ClaimedItem };
  * Safe to run twice at once and to run again: the unique indexes are the backstop.
  */
 export async function reconcileGifts(store: GiftStore, today: string): Promise<void> {
-  const claims = await store.activeClaims();
+  // Neither read needs the other's answer: asked for together. Nothing is written until both have answered.
+  const [claims, gifts] = await Promise.all([store.activeClaims(), store.gifts()]);
   const held = heldItemIds(claims, today);
-  const gifts = await store.gifts();
   for (const c of claims) {
     if (c.item === null || !held.has(c.itemId)) continue;
     const claim = c as HeldClaim;

@@ -133,3 +133,89 @@ describe("GET /api/mobile/v1/people/[id]/wishlist", () => {
     expect((await GET(bearer(`http://localhost/api/mobile/v1/people/${zed}/wishlist`), ctx(zed))).status).toBe(404);
   });
 });
+
+/** A promise that stays unanswered until `answer` is called. */
+function held<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/** Lets everything that can start without another answer, start (the stand-in store answers a turn later each time). */
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** Counts how many times the caller's claims are asked of the store, and can hold the answer back. */
+function watchClaims() {
+  const { store } = holder.current;
+  const read = store.activeClaims;
+  const gate = { hold: null as Promise<void> | null };
+  const asked = vi.fn(async () => {
+    if (gate.hold) await gate.hold;
+    return read();
+  });
+  store.activeClaims = asked;
+  return { asked, gate };
+}
+
+describe("GET /api/mobile/v1/people/[id]/wishlist, what it reads and when", () => {
+  it("asks for the caller's claims once, though filing them and showing the gifts both want them", async () => {
+    const { asked } = watchClaims();
+    const res = await GET(mom(), ctx("user_2momABC"));
+    expect(await res.json()).toEqual(fixture("person-wishlist"));
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks who the person is while the claims are being filed, and nothing of their list before both answer", async () => {
+    const claims = held<void>();
+    const { gate } = watchClaims();
+    gate.hold = claims.promise;
+
+    const pending = GET(mom(), ctx("user_2momABC"));
+    await settle();
+
+    expect(holder.current.profiles).toHaveBeenCalledWith(["user_2momABC"]);
+    expect(holder.current.getUserWishlist).not.toHaveBeenCalled();
+    expect(holder.current.getSharedGroups).not.toHaveBeenCalled();
+
+    claims.answer();
+    expect(await (await pending).json()).toEqual(fixture("person-wishlist"));
+  });
+
+  it("reads the caller's gifts while the person's list is being read, not after", async () => {
+    const list = held<void>();
+    const read = holder.current.getUserWishlist.getMockImplementation()!;
+    holder.current.getUserWishlist.mockImplementation(async (id: string) => {
+      await list.promise;
+      return read(id);
+    });
+
+    const pending = GET(mom(), ctx("user_2momABC"));
+    await settle();
+
+    // The list has not answered, and the gifts' items have been asked for.
+    expect(holder.current.getUserWishlist).toHaveBeenCalledTimes(1);
+    expect(holder.current.linkedItems).toHaveBeenCalledTimes(1);
+
+    list.answer();
+    expect(await (await pending).json()).toEqual(fixture("person-wishlist"));
+  });
+
+  it("reads nothing of the gifts for the caller's own list, or for someone the caller cannot see", async () => {
+    expect((await GET(bearer(`http://localhost/api/mobile/v1/people/${SAM}/wishlist`), ctx(SAM))).status).toBe(200);
+    holder.current.profiles.mockResolvedValue(new Map());
+    expect((await GET(mom(), ctx("user_2momABC"))).status).toBe(404);
+    await settle();
+    expect(holder.current.linkedItems).not.toHaveBeenCalled();
+    expect(holder.current.getActiveClaims).not.toHaveBeenCalled();
+  });
+
+  it("answers 401 for a list read with nobody signed in even when the gifts cannot be read either", async () => {
+    holder.current.getUserWishlist.mockResolvedValue({ error: "Not authenticated" });
+    holder.current.linkedItems.mockRejectedValue(new Error("linkedItems failed: boom"));
+    expect((await GET(mom(), ctx("user_2momABC"))).status).toBe(401);
+  });
+});
